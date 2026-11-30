@@ -2,52 +2,48 @@ import SwiftUI
 import AppKit
 import DNSViewerCore
 
-private struct DomainEditor: Identifiable {
-    let id = UUID()
-    var entry: DomainEntry?
-}
-
 struct DNSPanel: View {
     @Bindable var model: AppModel
-    @State private var editor: DomainEditor?
     @State private var showResolvers = false
-    @State private var expanded: Set<UUID> = []
 
     var body: some View {
         VStack(spacing: 0) {
-            configurationControls
-                .padding(16)
+            networkHeader
             Divider()
-            HStack {
-                Button { editor = DomainEditor() } label: { Label("添加域名", systemImage: "plus") }
-                    .buttonStyle(.borderless)
+            HStack(spacing: 10) {
+                Button { DomainEditorWindow.shared.present(model: model, entry: nil) } label: {
+                    Label("添加域名", systemImage: "plus")
+                }.buttonStyle(.borderless)
                 Spacer()
                 if model.isQuerying {
-                    Button("取消全部") { model.cancelAll() }.buttonStyle(.borderless)
+                    Button("取消") { model.cancelAll() }.buttonStyle(.borderless)
                 }
-                Button("全部查询") {
-                    expanded.formUnion(model.rows.map(\.id))
-                    model.queryAll()
-                }
-                .buttonStyle(.glassProminent)
-                .disabled(model.rows.isEmpty)
+                Button("全部查询", systemImage: "arrow.clockwise") { model.queryAll() }
+                    .buttonStyle(.glassProminent).controlSize(.small)
+                    .disabled(model.rows.isEmpty)
             }
-            .padding(.horizontal, 16).padding(.vertical, 10)
+            .padding(.horizontal, 16).padding(.vertical, 12)
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(model.rows) { row in
-                        domainRow(row)
-                        Divider().padding(.horizontal, 16)
+                        DomainResultRow(row: row, model: model)
+                        if row.id != model.rows.last?.id { Divider().padding(.horizontal, 16) }
                     }
                     if model.rows.isEmpty {
-                        ContentUnavailableView("没有域名", systemImage: "globe")
-                            .padding()
+                        ContentUnavailableView("没有域名", systemImage: "globe").padding()
                     }
                 }
             }
-            .frame(minHeight: 180, idealHeight: 380, maxHeight: 440)
-            if let error = model.editingError {
-                Text(error).foregroundStyle(.red).font(.caption).padding(12)
+            .frame(height: 350)
+            if let error = model.editingError { errorText(error) }
+            if !locationErrors.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(locationErrors, id: \.text) { error in
+                        LocationNotice(location: error)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16).padding(.vertical, 10)
             }
             Divider()
             HStack {
@@ -58,62 +54,50 @@ struct DNSPanel: View {
                     Button("退出 DNS Viewer") { NSApplication.shared.terminate(nil) }
                         .keyboardShortcut("q")
                 } label: { Image(systemName: "ellipsis.circle") }
-                .menuStyle(.borderlessButton).fixedSize().help("更多")
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("更多")
                 Spacer()
                 if model.isLoadingConfiguration { ProgressView().controlSize(.mini) }
                 Button { Task { await model.refreshConfiguration() } } label: {
                     Label("刷新配置", systemImage: "arrow.clockwise")
-                }
-                .buttonStyle(.borderless)
-                .help("只读取系统配置，不查询域名或 IP 归属地")
-            }
-            .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.vertical, 10)
+                }.buttonStyle(.borderless).help("只读取系统配置，不查询域名或 IP 归属地")
+            }.font(.caption).foregroundStyle(.secondary)
+                .padding(.horizontal, 16).padding(.vertical, 10)
         }
-        .frame(width: 580)
-        .sheet(item: $editor) { context in
-            DomainEditorView(model: model, entry: context.entry)
-        }
+        .frame(width: 480)
     }
 
-    private var configurationControls: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
+    private var networkHeader: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
                 Picker("网络服务", selection: $model.selectedServiceID) {
-                    if model.configuration?.services.isEmpty != false {
-                        Text("无可用服务").tag("")
-                    }
+                    if model.configuration?.services.isEmpty != false { Text("无可用服务").tag("") }
                     ForEach(model.configuration?.services ?? [], id: \.id) { service in
                         Text("\(service.name) · \(service.interfaceName)\(service.isEnabled ? "" : "（停用）")").tag(service.id)
                     }
-                }
-                .disabled(model.isWriting)
-                .labelsHidden()
-                .accessibilityLabel("网络服务")
+                }.labelsHidden().accessibilityLabel("网络服务").fixedSize()
+                    .disabled(model.isWriting)
                 Spacer(minLength: 0)
-                Button("设为 127.0.0.1") { Task { await model.writeDNS(.loopback) } }
-                    .help("替换所选服务的手动 DNS 地址列表；系统可能要求授权")
-                Button("恢复自动") { Task { await model.writeDNS(.automatic) } }
-                    .help("仅清除手动 DNS 地址，保留搜索域；不会恢复历史自定义 DNS")
+                Menu("DNS 设置") {
+                    if let service = selectedService {
+                        Text("\(service.name) · \(service.interfaceName)")
+                        Text(service.manualServers.isEmpty ? "手动 DNS：自动" : "手动 DNS：\(service.manualServers.joined(separator: "、"))")
+                        Divider()
+                    }
+                    Button("设为 127.0.0.1") { Task { await model.writeDNS(.loopback) } }
+                    Button("恢复自动") { Task { await model.writeDNS(.automatic) } }
+                }.menuStyle(.borderlessButton).fixedSize()
+                    .disabled(model.configuration == nil || model.selectedServiceID.isEmpty || model.isWriting)
+                    .help("修改所选服务的手动 DNS 地址；恢复自动只清除地址覆盖，保留搜索域")
             }
-            .buttonStyle(.glass)
-            .disabled(model.configuration == nil || model.selectedServiceID.isEmpty || model.isWriting)
-            HStack(alignment: .top, spacing: 8) {
-                Text("DNS 配置入口").foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Text("DNS").foregroundStyle(.secondary)
                 Text(model.currentDNSServers.isEmpty ? "未读取到地址" : model.currentDNSServers.joined(separator: "、"))
-                    .fontDesign(.monospaced).textSelection(.enabled).lineLimit(2)
+                    .fontDesign(.monospaced).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                 Spacer(minLength: 0)
                 Button { showResolvers.toggle() } label: { Image(systemName: "info.circle") }
-                    .buttonStyle(.borderless).help("查看默认、按域名和按接口的 DNS 配置")
+                    .buttonStyle(.borderless).help("查看 DNS 配置入口和手动配置")
                     .popover(isPresented: $showResolvers) { resolverDetails }
-            }
-            .font(.caption)
-            if let service = model.configuration?.services.first(where: { $0.id == model.selectedServiceID }) {
-                HStack(alignment: .top) {
-                    Text("手动 DNS").foregroundStyle(.secondary)
-                    Text(service.manualServers.isEmpty ? "自动" : service.manualServers.joined(separator: "、"))
-                        .textSelection(.enabled)
-                }.font(.caption)
-            }
+            }.font(.callout)
             if model.isWriting {
                 HStack { ProgressView().controlSize(.small); Text("正在保存并核对配置…") }.font(.caption)
             }
@@ -124,148 +108,157 @@ struct DNSPanel: View {
                     Button { model.clearWriteMessage() } label: { Image(systemName: "xmark") }.buttonStyle(.borderless)
                 }
             }
-            if let error = model.configurationError {
-                Text(error).foregroundStyle(.red).font(.caption).textSelection(.enabled)
-            }
-        }
+            if let error = model.configurationError { Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
+        }.padding(16)
     }
-
+    private var selectedService: NetworkServiceInfo? {
+        model.configuration?.services.first { $0.id == model.selectedServiceID }
+    }
+    private var locationErrors: [IPLocationResult] {
+        var errors: [IPLocationResult] = []
+        for location in model.rows.compactMap(\.result).flatMap(\.addresses).map(\.location)
+        where location.status == .failed || location.status == .rateLimited {
+            if !errors.contains(location) { errors.append(location) }
+        }
+        return errors
+    }
+    private func errorText(_ message: String) -> some View {
+        Text(message).font(.caption).foregroundStyle(.red).padding(12)
+    }
     private var resolverDetails: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 Text("DNS 配置入口").font(.headline)
-                Text("此处为系统配置列表，不能据此确定某次查询由哪台服务器响应。路由接口是系统对目标 IP 的路由选择，utun 不代表已确认的代理出口。")
+                Text("这是系统配置列表，不能确定单次查询的实际响应者。路由接口也不能证明最终代理出口。")
                     .font(.caption).foregroundStyle(.secondary)
+                if let service = selectedService {
+                    Text("\(service.name) 手动 DNS：\(service.manualServers.isEmpty ? "自动" : service.manualServers.joined(separator: "、"))")
+                        .font(.caption).textSelection(.enabled)
+                }
                 ForEach(Array((model.configuration?.resolvers ?? []).enumerated()), id: \.offset) { _, resolver in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(resolver.section).fontWeight(.medium)
                         if let domain = resolver.domain { Text("域名：\(domain)") }
                         if let interface = resolver.interfaceName { Text("接口：\(interface)") }
-                        Text(resolver.nameservers.isEmpty ? "无服务器地址" : resolver.nameservers.joined(separator: "、"))
-                            .fontDesign(.monospaced)
+                        Text(resolver.nameservers.isEmpty ? "无服务器地址" : resolver.nameservers.joined(separator: "、")).fontDesign(.monospaced)
                         if !resolver.searchDomains.isEmpty { Text("搜索域：\(resolver.searchDomains.joined(separator: "、"))") }
                     }.font(.caption).textSelection(.enabled)
                     Divider()
                 }
             }.padding(16)
-        }.frame(width: 400, height: 380)
+        }.frame(width: 360, height: 340)
     }
+}
 
-    private func domainRow(_ row: DomainRow) -> some View {
+private struct DomainResultRow: View {
+    let row: DomainRow
+    let model: AppModel
+    @State private var expanded = false
+    @State private var showQueryDetails = false
+    private var groups: [AddressGroup] { AddressPresentation.groups(row.result?.addresses ?? []) }
+    private var count: Int { row.result?.addresses.count ?? 0 }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Button {
-                    if expanded.contains(row.id) { expanded.remove(row.id) } else { expanded.insert(row.id) }
-                } label: {
-                    Image(systemName: expanded.contains(row.id) ? "chevron.down" : "chevron.right")
-                        .font(.caption).frame(width: 12)
-                }.buttonStyle(.plain).accessibilityLabel("展开 \(row.entry.domain)")
-                Text(row.entry.domain).fontWeight(.medium).textSelection(.enabled)
-                if let result = row.result {
-                    Text("\(result.addresses.count) IP").font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
+                Text(row.entry.domain).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    .textSelection(.enabled)
+                Spacer(minLength: 4)
                 if row.phase.isBusy { ProgressView().controlSize(.mini) }
                 if row.isStale { Text("待刷新").font(.caption).foregroundStyle(.orange) }
-                if row.phase.isBusy {
-                    Button { model.cancel(row.id) } label: { Image(systemName: "xmark.circle") }
-                        .buttonStyle(.borderless).help("取消查询")
+                if count > 0 {
+                    Button { showQueryDetails.toggle() } label: {
+                        Text("\(count) IP").font(.caption).monospacedDigit()
+                    }.buttonStyle(.borderless).foregroundStyle(.secondary)
+                        .help("查看查询时间、耗时和当时的 DNS 配置入口")
+                        .popover(isPresented: $showQueryDetails) { queryDetails }
+                } else if !isFailed {
+                    Text(row.phase.label).font(.caption).foregroundStyle(.tertiary)
                 }
                 Button {
-                    expanded.insert(row.id); model.query(row.id)
-                } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(.borderless).help("查询 \(row.entry.domain)")
-                    .accessibilityLabel("查询 \(row.entry.domain)")
+                    if row.phase.isBusy { model.cancel(row.id) } else { model.query(row.id) }
+                } label: { Image(systemName: row.phase.isBusy ? "xmark" : "arrow.clockwise") }
+                    .buttonStyle(.borderless).frame(width: 22, height: 22)
+                    .help(row.phase.isBusy ? "取消查询" : "查询 \(row.entry.domain)")
+                    .accessibilityLabel(row.phase.isBusy ? "取消 \(row.entry.domain)" : "查询 \(row.entry.domain)")
                 Menu {
-                    Button("编辑") { editor = DomainEditor(entry: row.entry) }
+                    Button("编辑") { DomainEditorWindow.shared.present(model: model, entry: row.entry) }
                     Button("删除", role: .destructive) { model.delete(row.id) }
                 } label: { Image(systemName: "ellipsis") }
-                    .menuStyle(.borderlessButton).fixedSize()
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .accessibilityLabel("管理 \(row.entry.domain)")
             }
-            HStack(spacing: 8) {
-                Text(row.phase.label)
-                    .foregroundStyle(isFailed(row.phase) ? Color.red : Color.secondary)
-                if let date = row.queriedAt {
-                    Text(date, style: .time)
-                    if let result = row.result { Text(String(format: "%.2f 秒", result.elapsed)).help("包括本机调度、缓存、路由及归属地查询的总耗时") }
-                }
-            }.font(.caption).foregroundStyle(.secondary).padding(.leading, 20)
-            if expanded.contains(row.id), let result = row.result {
+            if isFailed { Text(row.phase.label).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
+            if let result = row.result {
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .top) {
-                        Text("DNS 配置入口").foregroundStyle(.secondary)
-                        Text(row.dnsServers.isEmpty ? "未记录" : row.dnsServers.joined(separator: "、")).textSelection(.enabled)
-                    }.font(.caption)
-                    ForEach(result.addresses) { address in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(address.family).foregroundStyle(.secondary).font(.caption)
-                                Text(address.ip).font(.system(.body, design: .monospaced)).textSelection(.enabled)
-                                Spacer(minLength: 0)
-                                Text(address.interface ?? "无路由").font(.caption).foregroundStyle(.secondary)
-                                if let url = address.browserLeaksURL {
-                                    Link(destination: url) { Image(systemName: "arrow.up.right.square") }.help("在 BrowserLeaks 查看 \(address.ip)")
-                                }
-                            }
-                            LocationView(location: address.location)
-                            if let error = address.routeError { Text(error).font(.caption).foregroundStyle(.orange) }
+                    ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+                        let previousCount = groups.prefix(index).reduce(0) { $0 + $1.addresses.count }
+                        let visible = expanded ? group.addresses : Array(group.addresses.prefix(max(0, 2 - previousCount)))
+                        if !visible.isEmpty {
+                            addressGroup(group, visible: visible)
                         }
                     }
+                    if count > 2 {
+                        Button {
+                            expanded.toggle()
+                        } label: {
+                            Label(expanded ? "收起" : "展开其余 \(count - 2) 个地址", systemImage: expanded ? "chevron.up" : "chevron.down")
+                                .font(.caption)
+                        }.buttonStyle(.borderless)
+                    }
                     ForEach(result.warnings, id: \.self) { Text($0).font(.caption).foregroundStyle(.orange) }
-                }.padding(.leading, 20)
+                }
             }
         }.padding(.horizontal, 16).padding(.vertical, 12)
+            .onChange(of: row.phase) { _, phase in if phase == .running || phase == .queued { expanded = false } }
     }
-    private func isFailed(_ phase: QueryPhase) -> Bool { if case .failed = phase { return true }; return false }
-}
-
-private struct DomainEditorView: View {
-    let model: AppModel
-    let entry: DomainEntry?
-    @Environment(\.dismiss) private var dismiss
-    @State private var value = ""
-    @State private var error: String?
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(entry == nil ? "添加域名" : "编辑域名").font(.headline)
-            TextField("域名", text: $value, prompt: Text("example.com"))
-                .textFieldStyle(.roundedBorder).onSubmit(save)
-                .help("只填写域名，不包含 https://、路径或端口")
-            if let error { Text(error).font(.caption).foregroundStyle(.red) }
-            HStack {
-                Spacer()
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("保存", action: save).keyboardShortcut(.defaultAction).buttonStyle(.glassProminent)
+    private func addressGroup(_ group: AddressGroup, visible: [AddressResult]) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text(group.family)
+                Text("·")
+                Text(group.interface ?? "无路由")
+                if group.location.status == .available || group.location.status == .notPublic {
+                    Text("·")
+                    Text(group.location.text).lineLimit(1).help("IP 归属地：\(group.location.text)")
+                }
+            }.font(.caption).foregroundStyle(.secondary)
+            ForEach(visible) { address in
+                HStack(spacing: 8) {
+                    Text(address.ip).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
+                    Spacer(minLength: 0)
+                    if let url = address.browserLeaksURL {
+                        Link(destination: url) { Image(systemName: "arrow.up.right") }
+                            .font(.caption2).foregroundStyle(.secondary)
+                            .help("在 BrowserLeaks 查看 \(address.ip)")
+                    }
+                }
             }
-        }.padding(20).frame(width: 350)
-            .onAppear { value = entry?.domain ?? "" }
+            if let error = group.routeError { Text(error).font(.caption).foregroundStyle(.orange).textSelection(.enabled) }
+        }
     }
-    private func save() {
-        do { try model.saveDomain(value, id: entry?.id); dismiss() }
-        catch { self.error = error.localizedDescription }
+    private var isFailed: Bool { if case .failed = row.phase { return true }; return false }
+    private var queryDetails: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let date = row.queriedAt { Text(date, format: .dateTime.hour().minute().second()) }
+            if let result = row.result { Text(String(format: "查询总耗时 %.2f 秒", result.elapsed)) }
+            Text("DNS 配置入口：\(row.dnsServers.isEmpty ? "未记录" : row.dnsServers.joined(separator: "、"))")
+        }.font(.caption).textSelection(.enabled).padding(14).frame(maxWidth: 320)
     }
 }
 
-private struct LocationView: View {
+private struct LocationNotice: View {
     let location: IPLocationResult
     @State private var showError = false
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text("IP 归属地：\(summary)").textSelection(.enabled)
-            if location.status == .failed || location.status == .rateLimited {
-                Button { showError.toggle() } label: { Image(systemName: "info.circle") }
-                    .buttonStyle(.borderless).help(location.text)
-                    .popover(isPresented: $showError) {
-                        Text(location.text).font(.callout).textSelection(.enabled).padding(16).frame(width: 360)
-                    }
-            }
+        HStack(spacing: 6) {
+            Image(systemName: "exclamationmark.circle")
+            Text(location.status == .rateLimited ? "IP 归属地服务暂时限制访问" : "部分 IP 归属地查询失败")
+            Button { showError.toggle() } label: { Image(systemName: "info.circle") }
+                .buttonStyle(.borderless).help(location.text)
+                .popover(isPresented: $showError) {
+                    Text(location.text).font(.callout).textSelection(.enabled).padding(16).frame(width: 340)
+                }
         }.font(.caption).foregroundStyle(.secondary)
-    }
-    private var summary: String {
-        switch location.status {
-        case .failed: "查询失败"
-        case .rateLimited: "服务暂时限制访问"
-        case .available, .notPublic: location.text
-        }
     }
 }

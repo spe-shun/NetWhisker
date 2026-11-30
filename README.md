@@ -10,7 +10,7 @@ DNS Viewer 是 macOS 26+ 原生菜单栏工具，使用 Swift 6、SwiftUI、AppK
 open '/Users/shun/project/github/spe-shun/dns-viewer/dist/DNS Viewer.app'
 ```
 
-应用启动后常驻屏幕顶部菜单栏，不显示 Dock 图标。点击网络图标打开面板。可以把 `.app` 复制到“应用程序”文件夹；使用时只保留一个运行实例。
+应用启动后常驻屏幕顶部菜单栏，不显示 Dock 图标。点击 D 形节点图标打开面板。可以把 `.app` 复制到“应用程序”文件夹；使用时只保留一个运行实例。
 
 1. 顶部选择 Wi-Fi 或以太网等网络服务。首次读取优先选中当前主接口对应的服务；服务名称后显示接口，内部通过稳定的 service ID 定位。
 2. 点击域名右侧的刷新按钮查询一行，或点击“全部查询”。结果默认显示前两个 IP，可展开其余地址。相同地址族、接口和归属地按组显示一次；不同 IP 均保留。相同的归属地服务错误在面板底部集中提示。外链图标打开对应 IP 的 BrowserLeaks 页面；点击 IP 数量查看查询时间、耗时和当时的 DNS 配置入口。
@@ -62,7 +62,7 @@ open 'dist/DNS Viewer.app'
 DNS_VIEWER_LIVE_TESTS=1 swift test --filter 'LiveQuerySmokeTests|SystemDNSCancellationTests'
 ```
 
-原生检查工具无法直接选中菜单栏图标时，可先退出已有实例，再使用下面的开发参数。辅助窗口仅提供“打开菜单栏面板”按钮，调用与状态栏图标相同的操作，展示实际使用的 NSPanel。辅助模式会向标准输出记录面板与屏幕的几何边界，不包含网络信息或凭据。该参数不发起查询或修改配置，普通启动不显示辅助窗口。
+原生检查工具无法直接选中菜单栏图标时，可先退出已有实例，再使用下面的开发参数。辅助窗口显示实际使用的菜单栏图标，并提供“打开菜单栏面板”按钮，调用与状态栏图标相同的操作，展示实际使用的 NSPanel。辅助模式会向标准输出记录面板与屏幕的几何边界，不包含网络信息或凭据。该参数不发起查询或修改配置，普通启动不显示辅助窗口。
 
 ```bash
 open 'dist/DNS Viewer.app' --args --inspect-menu
@@ -82,7 +82,7 @@ python3 scripts/sample-performance.py --pid 12345 --duration 60 --interval 1 \
 
 ## 实现和数据
 
-- `Sources/DNSViewer/` 保存原生界面和应用入口，`DNSViewer.xcodeproj` 是可直接运行的工程。`VisualIdentity.swift` 绘制静态矢量图标；`NativeMenuButton.swift` 只在点击时构造 AppKit 菜单，菜单关闭后才执行操作。面板中的域名列表使用普通 `VStack`，避免菜单桥接与延迟布局的更新反馈。
+- `Sources/DNSViewer/` 保存原生界面和应用入口，`DNSViewer.xcodeproj` 是可直接运行的工程。`MenuBarIcon.swift` 绘制专用 D 形节点菜单栏图标，使用 18 点模板图像，由系统适配深浅色和选中状态；`VisualIdentity.swift` 绘制面板内的静态矢量图标；`NativeMenuButton.swift` 只在点击时构造 AppKit 菜单，菜单关闭后才执行操作。面板中的域名列表使用普通 `VStack`，避免菜单桥接与延迟布局的更新反馈。
 - `Sources/DNSViewerCore/` 保存可单独测试的模型、域名存储、系统查询、配置事务和监控；`Package.swift` 提供本地库和测试入口。
 - DNS 使用两个独立的 `DNSServiceGetAddrInfo` 请求收集 IPv4 和 IPv6，各有 7 秒超时并在取消后释放资源。一个地址族没有记录不影响另一族成功；超时可能产生带警告的部分结果。
 - 每个 IP 使用参数数组调用 `/sbin/route -n get`，IPv6 带 `-inet6`，3 秒超时。`/usr/sbin/scutil --dns` 保留所有解析器分组，读取超时为 5 秒。

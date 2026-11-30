@@ -44,8 +44,9 @@ import DNSViewerCore
         installMainMenu()
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
-            button.image = NSImage(systemSymbolName: "network", accessibilityDescription: "DNS Viewer")
+            button.image = MenuBarIcon.image
             button.toolTip = "DNS Viewer"
+            button.setAccessibilityLabel("DNS Viewer")
             button.target = self
             button.action = #selector(togglePanel(_:))
         }
@@ -59,15 +60,19 @@ import DNSViewerCore
         NotificationCenter.default.addObserver(self, selector: #selector(menuEndedTracking(_:)),
             name: NSMenu.didEndTrackingNotification, object: nil)
         model.start()
-        // Shows the real status-item panel through the same action as a click.
-        // No separate inspection window, domain query or DNS write is involved.
+        // Preview the actual status image and open the real panel through its normal action.
+        // This launcher never starts a domain query or changes DNS configuration.
         if ProcessInfo.processInfo.arguments.contains("--inspect-menu") {
             let launcher = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 220, height: 90),
                                     styleMask: [.titled, .closable], backing: .buffered, defer: false)
             launcher.title = "菜单栏检查"
             launcher.isReleasedWhenClosed = false
             launcher.contentViewController = NSHostingController(rootView:
-                Button("打开菜单栏面板") { self.togglePanel(nil) }.padding(24))
+                HStack(spacing: 10) {
+                    Image(nsImage: item.button?.image ?? MenuBarIcon.image)
+                        .accessibilityLabel("DNS Viewer 菜单栏图标")
+                    Button("打开菜单栏面板") { self.togglePanel(nil) }
+                }.padding(24))
             launcher.center()
             inspectionController = NSWindowController(window: launcher)
             inspectionController?.showWindow(nil)

@@ -130,13 +130,15 @@ public struct DomainRow: Identifiable, Sendable {
     }
     public func clearWriteMessage() { writeMessage = nil }
     public func saveDomain(_ value: String, id: UUID? = nil) throws {
+        let editingIndex = id.flatMap { target in rows.firstIndex(where: { $0.id == target }) }
+        guard id == nil || editingIndex != nil else { throw DomainStoreError.missing }
         let domain = try DomainValidation.normalize(value)
         guard !rows.contains(where: { $0.entry.domain == domain && $0.id != id }) else { throw DomainStoreError.duplicate }
         var entries = rows.map(\.entry)
-        if let id, let index = entries.firstIndex(where: { $0.id == id }) {
+        if let index = editingIndex {
             entries[index].domain = domain
             try store.save(entries)
-            cancel(id)
+            cancel(entries[index].id)
             rows[index] = DomainRow(entry: entries[index])
         } else {
             let entry = DomainEntry(domain: domain)

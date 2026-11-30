@@ -378,6 +378,32 @@ struct AppModelTests {
         }
     }
 
+    @Test func deletedEditTargetCannotBecomeANewDomain() async throws {
+        try await withStore { store, defaults in
+            let original = DomainEntry(domain: "example.com")
+            let retained = DomainEntry(domain: "github.com")
+            try store.save([original, retained])
+            let engine = ControlledQueryEngine()
+            let model = AppModel(engine: engine, configurationProvider: ModelConfigurationProvider(), store: store)
+            // A draft retains its target UUID while the row is deleted elsewhere.
+            let draftTarget = original.id
+            model.delete(draftTarget)
+            do {
+                try model.saveDomain("example.org", id: draftTarget)
+                Issue.record("已删除的编辑目标必须报错，不能自动作为新增保存")
+            } catch DomainStoreError.missing {
+                // Expected: the draft stays in the editor for explicit cancellation.
+            }
+            #expect(model.rows.map(\.entry) == [retained])
+            #expect(try DomainStore(defaults: defaults).load() == [retained])
+            #expect(await engine.calls.isEmpty)
+            // Only an explicit create operation can add the replacement value.
+            try model.saveDomain("example.org")
+            #expect(model.rows.map(\.entry.domain) == ["github.com", "example.org"])
+            #expect(model.rows.last?.id != draftTarget)
+        }
+    }
+
     @Test func editingAndDeletingPersistAndInvalidateInflightResults() async throws {
         try await withStore { store, defaults in
             try store.save([DomainEntry(domain: "example.com")])

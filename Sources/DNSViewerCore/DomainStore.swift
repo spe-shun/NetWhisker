@@ -23,11 +23,12 @@ public enum DomainValidation {
 }
 
 public enum DomainStoreError: LocalizedError {
-    case invalidDomain, duplicate, unreadable
+    case invalidDomain, duplicate, unreadable, missing
     public var errorDescription: String? {
         switch self {
         case .invalidDomain: "请输入有效域名，例如 example.com；国际化域名请使用 Punycode。"
         case .duplicate: "该域名已存在。"
+        case .missing: "该域名已删除，请取消编辑后重新添加。"
         case .unreadable: "无法读取已保存的域名列表。原数据已保留，请检查本机偏好设置。"
         }
     }

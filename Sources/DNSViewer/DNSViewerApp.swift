@@ -2,6 +2,10 @@ import SwiftUI
 import AppKit
 import DNSViewerCore
 
+extension Notification.Name {
+    static let dnsPanelCancelRequested = Notification.Name("com.speshun.dns-viewer.panel.cancel-requested")
+}
+
 @main
 @MainActor enum DNSViewerApp {
     static func main() {
@@ -29,7 +33,7 @@ import DNSViewerCore
 }
 
 /// Owns a screen-bounded native panel; result and error text only scroll inside it.
-/// Editors use their own NSWindow and survive the status panel closing.
+/// Hiding the panel preserves its hosting view and any unfinished inline edit.
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = AppModel()
     private var statusItem: NSStatusItem?
@@ -53,8 +57,6 @@ import DNSViewerCore
         statusItem = item
         NotificationCenter.default.addObserver(self, selector: #selector(screenParametersChanged(_:)),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(windowBecameKey(_:)),
-            name: NSWindow.didBecomeKeyNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(menuBeganTracking(_:)),
             name: NSMenu.didBeginTrackingNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(menuEndedTracking(_:)),
@@ -127,17 +129,26 @@ import DNSViewerCore
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.animationBehavior = .none
-        panel.onCancel = { [weak self] in self?.closePanel() }
+        panel.onCancel = {
+            NotificationCenter.default.post(name: .dnsPanelCancelRequested, object: nil)
+        }
 
-        let glass = NSGlassEffectView(frame: CGRect(origin: .zero, size: frame.size))
-        glass.style = .regular
-        glass.cornerRadius = 16
-        let hosting = NSHostingView(rootView: DNSPanel(model: model, width: frame.width, height: frame.height))
+        // A single native popover material provides a continuous backdrop without
+        // refracting window edges behind the full panel. Controls may still use glass.
+        let background = NSVisualEffectView(frame: CGRect(origin: .zero, size: frame.size))
+        background.material = .popover
+        background.blendingMode = .behindWindow
+        background.state = .active
+        background.wantsLayer = true
+        background.layer?.cornerRadius = 16
+        background.layer?.masksToBounds = true
+        let hosting = NSHostingView(rootView: DNSPanel(model: model, width: frame.width, height: frame.height,
+            onClose: { [weak self] in self?.closePanel() }))
         hosting.sizingOptions = []
-        hosting.frame = glass.bounds
+        hosting.frame = background.bounds
         hosting.autoresizingMask = [.width, .height]
-        glass.contentView = hosting
-        panel.contentView = glass
+        background.addSubview(hosting)
+        panel.contentView = background
         self.panel = panel
         hostingView = hosting
     }
@@ -145,41 +156,39 @@ import DNSViewerCore
     private func updatePanel(frame: CGRect) {
         guard let panel else { return }
         if panel.frame.size != frame.size {
-            hostingView?.rootView = DNSPanel(model: model, width: frame.width, height: frame.height)
+            hostingView?.rootView = DNSPanel(model: model, width: frame.width, height: frame.height,
+                onClose: { [weak self] in self?.closePanel() })
         }
         panel.setFrame(frame, display: panel.isVisible)
     }
 
     private func closePanel() {
-        panel?.orderOut(nil)
-        if let localEventMonitor { NSEvent.removeMonitor(localEventMonitor) }
-        if let globalEventMonitor { NSEvent.removeMonitor(globalEventMonitor) }
+        let local = localEventMonitor
+        let global = globalEventMonitor
         localEventMonitor = nil
         globalEventMonitor = nil
+        if let local { NSEvent.removeMonitor(local) }
+        if let global { NSEvent.removeMonitor(global) }
+        // Do not replace the root view or end editing here: its draft survives hiding.
+        panel?.orderOut(nil)
     }
 
     private func installDismissalMonitors() {
         guard localEventMonitor == nil else { return }
-        localEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] event in
-            let consumed = MainActor.assumeIsolated {
-                guard let self, let panel = self.panel, panel.isVisible else { return false }
-                if event.type == .keyDown {
-                    if event.keyCode == 53, self.trackingMenus == 0, NSApp.keyWindow === panel {
-                        self.closePanel()
-                        return true
-                    }
-                    return false
-                }
+        localEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self, let panel = self.panel, panel.isVisible else { return }
                 // Native menus and child popovers manage their own tracking and dismissal.
                 if self.trackingMenus > 0 || self.belongsToPanel(event.window) {
-                    return false
+                    return
                 }
-                if let statusWindow = self.statusItem?.button?.window, event.window === statusWindow { return false }
-                if let window = event.window, window.level >= .popUpMenu { return false }
+                let location = event.window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
+                if panel.frame.contains(location) { return }
+                if let statusWindow = self.statusItem?.button?.window, event.window === statusWindow { return }
+                if let window = event.window, window.level >= .popUpMenu { return }
                 self.closePanel()
-                return false
             }
-            return consumed ? nil : event
+            return event
         }
         globalEventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
             Task { @MainActor [weak self] in self?.closePanel() }
@@ -220,13 +229,6 @@ import DNSViewerCore
                 FileHandle.standardOutput.write(Data("DNS_VIEWER_PANEL_QA ".utf8) + data + Data("\n".utf8))
             }
         }
-    }
-
-    @objc private func windowBecameKey(_ notification: Notification) {
-        guard panel?.isVisible == true, let window = notification.object as? NSWindow,
-              !belongsToPanel(window), window.styleMask.contains(.titled) else { return }
-        // In particular, opening the independent editor dismisses only this panel.
-        closePanel()
     }
 
     @objc private func menuBeganTracking(_ notification: Notification) { trackingMenus += 1 }

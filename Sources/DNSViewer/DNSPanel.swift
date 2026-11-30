@@ -6,41 +6,106 @@ struct DNSPanel: View {
     @Bindable var model: AppModel
     let width: CGFloat
     let height: CGFloat
+    let onClose: () -> Void
     @State private var showResolvers = false
+    @State private var draft: DomainDraft?
+    @State private var scrollRequest: EditorScrollRequest?
+    @FocusState private var editorFocused: Bool
 
     var body: some View {
         let errors = locationErrors
         VStack(spacing: 0) {
-            ScrollView {
-                VStack(spacing: 0) {
-                    networkHeader
-                    queryToolbar
-                    // This small editable list deliberately uses eager layout. Native menus
-                    // are built on click, outside SwiftUI's popup/scroll layout transactions.
+            networkHeader
+            queryToolbar
+            ScrollViewReader { scroll in
+                ScrollView {
                     VStack(spacing: 6) {
+                        if let draft, draft.entryID == nil { editor.id(draft.id) }
+                        // Eager layout avoids the previous popup/lazy-stack update loop.
                         ForEach(model.rows) { row in
-                            DomainResultRow(row: row, model: model)
+                            if draft?.entryID == row.id {
+                                editor.id(row.id)
+                            } else {
+                                DomainResultRow(row: row, model: model, canEdit: draft == nil,
+                                                edit: { beginEditing(row.entry) })
+                            }
                         }
-                        if model.rows.isEmpty {
+                        if model.rows.isEmpty && draft == nil {
                             ContentUnavailableView("没有域名", systemImage: "globe").padding()
                         }
-                    }.padding(.horizontal, 14).padding(.bottom, 12)
-                    if let error = model.editingError {
-                        Text(error).font(.caption).foregroundStyle(.red).padding(12)
+                        if let error = model.editingError {
+                            Text(error).font(.caption).foregroundStyle(.red).padding(10)
+                        }
+                        ForEach(errors, id: \.text) { LocationNotice(location: $0).padding(.vertical, 6) }
                     }
-                    if !errors.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(errors, id: \.text) { LocationNotice(location: $0) }
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 18).padding(.bottom, 12)
-                    }
+                    .padding(.horizontal, 14).padding(.top, 2).padding(.bottom, 12)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(minHeight: 0, maxHeight: .infinity)
+                .clipped()
+                .task(id: scrollRequest?.id) {
+                    guard let request = scrollRequest else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    scroll.scrollTo(request.target, anchor: .center)
+                    if request.focusEditor && draft?.id == request.target { editorFocused = true }
                 }
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
             footer
         }
         .frame(width: width, height: height, alignment: .top)
+        .onExitCommand(perform: cancelOrClose)
+        .onReceive(NotificationCenter.default.publisher(for: .dnsPanelCancelRequested)) { _ in cancelOrClose() }
+    }
+
+    private func cancelOrClose() {
+        if draft?.confirmDeletion == true { setDeleteConfirmation(false) }
+        else if draft != nil { cancelEditing() }
+        else { onClose() }
+    }
+
+    @ViewBuilder private var editor: some View {
+        if let draft {
+            InlineDomainEditor(value: Binding(get: { self.draft?.value ?? "" }, set: {
+                // AppKit can commit the same field value when a button takes focus.
+                // That commit must not clear the button's freshly updated error/confirmation.
+                guard self.draft?.id == draft.id, self.draft?.value != $0 else { return }
+                self.draft?.value = $0
+                self.draft?.error = nil
+            }), focus: $editorFocused, originalDomain: draft.originalDomain, error: draft.error,
+            confirmDeletion: draft.confirmDeletion, save: saveEditing, cancel: cancelEditing,
+            requestDelete: { setDeleteConfirmation(true) },
+            cancelDelete: { setDeleteConfirmation(false) }, delete: deleteEditing)
+        }
+    }
+
+    private func beginEditing(_ entry: DomainEntry?) {
+        guard draft == nil else { editorFocused = true; return }
+        draft = DomainDraft(entry: entry)
+        if let id = draft?.id { scrollRequest = EditorScrollRequest(target: id, focusEditor: true) }
+    }
+    private func cancelEditing() { editorFocused = false; draft = nil; scrollRequest = nil }
+    private func setDeleteConfirmation(_ value: Bool) {
+        draft?.confirmDeletion = value
+        if let id = draft?.id { scrollRequest = EditorScrollRequest(target: id, focusEditor: !value) }
+    }
+    private func saveEditing() {
+        guard let draft, !draft.confirmDeletion else { return }
+        do {
+            try model.saveDomain(draft.value, id: draft.entryID)
+            let savedID = draft.entryID ?? model.rows.last?.id
+            cancelEditing()
+            if let savedID { scrollRequest = EditorScrollRequest(target: savedID, focusEditor: false) }
+        } catch {
+            self.draft?.error = error.localizedDescription
+            scrollRequest = EditorScrollRequest(target: draft.id, focusEditor: true)
+        }
+    }
+    private func deleteEditing() {
+        guard let id = draft?.entryID else { return }
+        model.delete(id)
+        if !model.rows.contains(where: { $0.id == id }) { cancelEditing() }
+        else { draft?.error = model.editingError; model.editingError = nil }
     }
 
     private var networkHeader: some View {
@@ -88,10 +153,10 @@ struct DNSPanel: View {
 
     private var queryToolbar: some View {
         HStack(spacing: 10) {
-            Button { DomainEditorWindow.shared.present(model: model, entry: nil) } label: {
+            Button { beginEditing(nil) } label: {
                 Label("添加域名", systemImage: "plus.circle.fill")
                     .font(.system(size: 12, weight: .medium))
-            }.buttonStyle(.plain).foregroundStyle(.secondary)
+            }.buttonStyle(.plain).foregroundStyle(.secondary).disabled(draft != nil)
             Spacer()
             if model.isQuerying {
                 Button("取消") { model.cancelAll() }.buttonStyle(.plain).font(.caption)
@@ -181,6 +246,8 @@ struct DNSPanel: View {
 private struct DomainResultRow: View {
     let row: DomainRow
     let model: AppModel
+    let canEdit: Bool
+    let edit: () -> Void
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
@@ -192,7 +259,7 @@ private struct DomainResultRow: View {
         let groups = AddressPresentation.groups(row.result?.addresses ?? [])
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 9) {
-                DomainGlyph(domain: row.entry.domain)
+                SiteIconView(domain: row.entry.domain)
                 Text(row.entry.domain).font(.system(size: 12, weight: .semibold)).lineLimit(1)
                     .textSelection(.enabled).help(row.entry.domain)
                 Spacer(minLength: 2)
@@ -220,10 +287,11 @@ private struct DomainResultRow: View {
                 }.buttonStyle(.plain).foregroundStyle(.secondary)
                     .help(row.phase.isBusy ? "取消查询" : "查询 \(row.entry.domain)")
                     .accessibilityLabel(row.phase.isBusy ? "取消 \(row.entry.domain)" : "查询 \(row.entry.domain)")
-                NativeMenuButton(systemImage: "ellipsis", accessibilityLabel: "管理 \(row.entry.domain)", items: [
-                    .action(title: "编辑", systemImage: "pencil") { DomainEditorWindow.shared.present(model: model, entry: row.entry) },
-                    .action(title: "删除", systemImage: "trash") { model.delete(row.id) }
-                ]).frame(width: 22, height: 26)
+                Button(action: edit) {
+                    Image(systemName: "pencil").font(.system(size: 11))
+                        .frame(width: 22, height: 26).contentShape(Rectangle())
+                }.buttonStyle(.plain).foregroundStyle(.secondary).disabled(!canEdit)
+                    .accessibilityLabel("编辑 \(row.entry.domain)").help("编辑或删除域名")
             }
             if isFailed {
                 Label(row.phase.label, systemImage: "exclamationmark.circle")
@@ -311,5 +379,86 @@ private struct LocationNotice: View {
                     Text(location.text).font(.callout).textSelection(.enabled).padding(16).frame(width: 340)
                 }
         }.font(.caption).foregroundStyle(.secondary)
+    }
+}
+
+private struct EditorScrollRequest: Identifiable {
+    let id = UUID()
+    let target: UUID
+    let focusEditor: Bool
+}
+
+private struct DomainDraft: Identifiable {
+    let id: UUID
+    let entryID: UUID?
+    let originalDomain: String?
+    var value: String
+    var error: String?
+    var confirmDeletion = false
+
+    init(entry: DomainEntry?) {
+        id = entry?.id ?? UUID()
+        entryID = entry?.id
+        originalDomain = entry?.domain
+        value = entry?.domain ?? ""
+    }
+}
+
+private struct InlineDomainEditor: View {
+    @Binding var value: String
+    var focus: FocusState<Bool>.Binding
+    let originalDomain: String?
+    let error: String?
+    let confirmDeletion: Bool
+    let save: () -> Void
+    let cancel: () -> Void
+    let requestDelete: () -> Void
+    let cancelDelete: () -> Void
+    let delete: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 9) {
+                SiteIconView(domain: originalDomain)
+                TextField("域名", text: $value, prompt: Text("example.com"))
+                    .textFieldStyle(.plain).font(.system(size: 12))
+                    .padding(.horizontal, 8).frame(height: 30)
+                    .background(.background, in: RoundedRectangle(cornerRadius: 7))
+                    .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(.blue.opacity(0.35), lineWidth: 1) }
+                    .autocorrectionDisabled().focused(focus).onSubmit(save)
+                    .disabled(confirmDeletion)
+                    .accessibilityIdentifier("domainEditorField")
+                    .help("只填写域名，不包含 https://、路径或端口")
+                Button(action: save) { Image(systemName: "checkmark").frame(width: 17, height: 18) }
+                    .buttonStyle(.glassProminent).controlSize(.small)
+                    .disabled(confirmDeletion || value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel("保存域名").accessibilityIdentifier("domainEditorSave").help("保存")
+                Button(action: cancel) { Image(systemName: "xmark").frame(width: 24, height: 26) }
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                    .accessibilityLabel("取消编辑").help("取消")
+            }
+            if let error {
+                Text(error).font(.caption).foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("domainEditorError")
+            }
+            if originalDomain != nil {
+                HStack(spacing: 10) {
+                    if confirmDeletion {
+                        Text("删除这个域名？").font(.caption)
+                        Spacer(minLength: 0)
+                        Button("取消", action: cancelDelete).buttonStyle(.plain)
+                        Button("确认删除", role: .destructive, action: delete).buttonStyle(.bordered)
+                            .accessibilityIdentifier("domainEditorDeleteConfirm")
+                    } else {
+                        Button("删除域名", systemImage: "trash", role: .destructive, action: requestDelete)
+                            .buttonStyle(.plain).foregroundStyle(.red)
+                            .accessibilityIdentifier("domainEditorDelete")
+                        Spacer(minLength: 0)
+                    }
+                }.font(.system(size: 11)).controlSize(.small)
+            }
+        }.padding(10)
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 13))
+            .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(.blue.opacity(0.3), lineWidth: 1) }
     }
 }

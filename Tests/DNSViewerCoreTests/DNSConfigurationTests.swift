@@ -1,0 +1,138 @@
+import Foundation
+import Testing
+@testable import DNSViewerCore
+
+@Suite("DNS configuration")
+struct DNSConfigurationTests {
+    @Test func parsesEveryResolverScopeWithoutInventingResponder() {
+        let text = """
+        DNS configuration
+        resolver #1
+          nameserver[0] : 127.0.0.1
+          nameserver[1] : 2001:4860:4860::8888
+          search domain[0] : example.com
+          flags : Request A records, Request AAAA records
+        resolver #2
+          domain : local
+          options : mdns
+          order : 300000
+        DNS configuration (for scoped queries)
+        resolver #1
+          nameserver[0] : 10.0.0.1
+          if_index : 16 (en0)
+          flags : Scoped, Request A records
+        DNS configuration (for service-specific queries)
+        resolver #1
+          domain : example.org
+          nameserver[0] : 10.8.0.1
+          if_index : 29 (utun7)
+        """
+        let resolvers = DNSConfigurationParser.parse(text)
+        #expect(resolvers.count == 4)
+        #expect(Set(resolvers.map(\.id)).count == 4)
+        #expect(resolvers[0].nameservers == ["127.0.0.1", "2001:4860:4860::8888"])
+        #expect(resolvers[0].searchDomains == ["example.com"])
+        #expect(resolvers[1].domain == "local")
+        #expect(resolvers[1].options == "mdns")
+        #expect(resolvers[1].order == 300000)
+        #expect(resolvers[2].section == "按接口")
+        #expect(resolvers[2].interfaceName == "en0")
+        #expect(resolvers[3].section == "按服务")
+        #expect(resolvers[3].interfaceName == "utun7")
+    }
+
+    @Test func noDNSAndReadTimeDoNotInventChanges() {
+        #expect(DNSConfigurationParser.parse("No DNS configuration available").isEmpty)
+        let first = DNSConfigurationSnapshot(services: [], resolvers: [], readAt: Date(timeIntervalSince1970: 0))
+        let second = DNSConfigurationSnapshot(services: [], resolvers: [], readAt: Date())
+        #expect(first.fingerprint == second.fingerprint)
+        let changed = DNSConfigurationSnapshot(services: [], resolvers: [], networkSignature: "new-route")
+        #expect(first.fingerprint != changed.fingerprint)
+    }
+
+    @Test(arguments: [DNSWriteAction.loopback, .automatic])
+    func changesOnlyServerAddresses(action: DNSWriteAction) {
+        let session = MockDNSPreferencesSession()
+        let result = DNSWriteTransaction.perform(session: session, serviceID: "stable-id", action: action)
+        #expect(result.status == .applied)
+        #expect(session.events == ["authorize", "lock", "read:stable-id", "write:stable-id", "commit", "apply", "unlock"])
+        #expect(session.config["SearchDomains"] as? [String] == ["internal.example"])
+        #expect(session.config["SupplementalMatchDomains"] as? [String] == ["corp.example"])
+        #expect(session.config["ServerPort"] as? Int == 53)
+        if action == .loopback { #expect(session.config["ServerAddresses"] as? [String] == ["127.0.0.1"]) }
+        else { #expect(session.config["ServerAddresses"] == nil) }
+    }
+
+    @Test func cancelledAuthorizationCannotWrite() {
+        let session = MockDNSPreferencesSession(failure: "authorize", cancelled: true)
+        let result = DNSWriteTransaction.perform(session: session, serviceID: "id", action: .loopback)
+        #expect(result.status == .cancelled)
+        #expect(session.events == ["authorize"])
+        #expect(session.config["ServerAddresses"] as? [String] == ["8.8.8.8"])
+    }
+
+    @Test(arguments: ["lock", "read", "write", "commit"])
+    func failureBeforeSaveDoesNotApply(step: String) {
+        let session = MockDNSPreferencesSession(failure: step)
+        let result = DNSWriteTransaction.perform(session: session, serviceID: "id", action: .loopback)
+        #expect(result.status == .failed)
+        #expect(!session.events.contains("apply"))
+        if step != "lock" { #expect(session.events.last == "unlock") }
+    }
+
+    @Test func reportsPartialSaveAndUnlocks() {
+        let session = MockDNSPreferencesSession(failure: "apply")
+        let result = DNSWriteTransaction.perform(session: session, serviceID: "id", action: .loopback)
+        #expect(result.status == .savedButNotApplied)
+        #expect(session.events.contains("commit"))
+        #expect(session.events.last == "unlock")
+    }
+
+    @Test func controllerDetectsReadbackMismatch() async {
+        let controller = DNSConfigurationController(makeSession: { MockDNSPreferencesSession() }, readSnapshot: {
+            DNSConfigurationSnapshot(services: [NetworkServiceInfo(id: "id", name: "Wi-Fi", interfaceName: "en0", manualServers: ["8.8.8.8"])], resolvers: [])
+        })
+        let result = await controller.write(serviceID: "id", action: .loopback)
+        #expect(result.status == .verificationFailed)
+        #expect(result.snapshot != nil)
+    }
+
+    @Test func successfulReadbackReportsRemainingVPNResolver() async {
+        let controller = DNSConfigurationController(makeSession: { MockDNSPreferencesSession() }, readSnapshot: {
+            DNSConfigurationSnapshot(services: [NetworkServiceInfo(id: "id", name: "Wi-Fi", interfaceName: "en0")],
+                resolvers: [DNSResolver(id: "vpn", interfaceName: "utun8", nameservers: ["127.0.0.1"])])
+        })
+        let result = await controller.write(serviceID: "id", action: .automatic)
+        #expect(result.status == .applied)
+        #expect(result.message.contains("127.0.0.1"))
+        #expect(result.snapshot?.services.first?.manualServers.isEmpty == true)
+    }
+
+    @Test func readbackFailureIsNotSuccess() async {
+        let controller = DNSConfigurationController(makeSession: { MockDNSPreferencesSession() }, readSnapshot: {
+            throw DNSConfigurationError.failure("readback unavailable")
+        })
+        let result = await controller.write(serviceID: "id", action: .loopback)
+        #expect(result.status == .verificationFailed)
+        #expect(result.message.contains("readback unavailable"))
+    }
+}
+
+private final class MockDNSPreferencesSession: DNSPreferencesSession {
+    var config: [String: Any] = ["ServerAddresses": ["8.8.8.8"], "SearchDomains": ["internal.example"],
+                               "SupplementalMatchDomains": ["corp.example"], "ServerPort": 53]
+    var events: [String] = []
+    let failure: String?
+    let cancelled: Bool
+    init(failure: String? = nil, cancelled: Bool = false) { self.failure = failure; self.cancelled = cancelled }
+    func step(_ name: String) throws {
+        if failure == name { throw cancelled ? DNSConfigurationError.cancelled : .failure("mock \(name)") }
+    }
+    func authorize() throws { events.append("authorize"); try step("authorize") }
+    func lock() throws { events.append("lock"); try step("lock") }
+    func configuration(serviceID: String) throws -> [String: Any] { events.append("read:\(serviceID)"); try step("read"); return config }
+    func setConfiguration(_ configuration: [String: Any], serviceID: String) throws { events.append("write:\(serviceID)"); try step("write"); config = configuration }
+    func commit() throws { events.append("commit"); try step("commit") }
+    func apply() throws { events.append("apply"); try step("apply") }
+    func unlock() { events.append("unlock") }
+}

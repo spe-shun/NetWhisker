@@ -1,72 +1,101 @@
 # DNS Viewer
 
-DNS Viewer 是一个使用 Swift 和 SwiftUI 原生开发的 macOS 菜单栏应用。用户通过手动查询查看当前 DNS 配置、域名解析出的 IP、每个 IP 对应的系统路由接口及 IP 归属地，并可将选定网络服务的 DNS 设为 `127.0.0.1` 或恢复自动获取。
+DNS Viewer 是 macOS 26+ 原生菜单栏工具，使用 Swift 6、SwiftUI、`MenuBarExtra` 和系统 Liquid Glass 按钮。应用已实现并可直接构建运行，无第三方代码依赖。
 
-当前仓库已初始化，应用尚待开发。后续实现完成后，应将本段更新为实际状态，并补齐可直接使用的构建、运行和打包说明。
+## 打开和使用
 
-## 产品范围
+本机已构建的应用位于 `dist/DNS Viewer.app`。在 Finder 中双击它，或在终端执行：
 
-应用常驻菜单栏，点击图标展开面板。面板顶部展示网络服务和当前 DNS，提供“设为 127.0.0.1”“恢复自动”和“全部查询”。网站列表中的每一行提供单独查询按钮，结果展示域名、DNS 配置入口、IPv4／IPv6、每个 IP 的路由接口和归属地。多个 IP 可以展开查看。
+```bash
+open '/Users/shun/project/github/spe-shun/dns-viewer/dist/DNS Viewer.app'
+```
 
-用户明确要求界面简单、原生，采用 macOS 的 Liquid Glass 设计和组件。不得添加副标题、常驻介绍、重复标题或解释性段落；必要说明放在悬停提示或按需帮助中。保留实际查询状态、更新时间和清晰的错误反馈。
+应用启动后常驻屏幕顶部菜单栏，不显示 Dock 图标。点击网络图标打开面板。可以把 `.app` 复制到“应用程序”文件夹；使用时只保留一个运行实例。
 
-此应用关注 DNS 配置入口、解析结果和系统路由接口。无需实现完整 DNS 转发链、CNAME 追踪、Clash 上游追踪、代理规则分析或代理出口检测。`127.0.0.1` 就可以是显示的 DNS 入口，应用无需继续追踪其背后的转发行为。
+1. 顶部选择 Wi-Fi 或以太网等网络服务。首次读取优先选中当前主接口对应的服务；服务名称后显示接口，内部通过稳定的 service ID 定位。
+2. 点击域名右侧的刷新按钮查询一行，或点击“全部查询”。结果显示系统返回的 IPv4／IPv6、每个 IP 的路由接口和 IP 归属地。点击左侧箭头展开或收起；外链图标打开该 IP 的 BrowserLeaks 页面。
+3. 点击“添加域名”新增；每行的更多菜单提供编辑、删除。列表自动保存在本机，包括用户清空后的空列表。首次默认项为 `www.google.com`、`www.youtube.com`、`github.com`、`chatgpt.com`、`www.baidu.com`、`www.bilibili.com`、`km.sankuai.com`。只接受域名，不接受 URL、端口或路径；国际化域名使用 Punycode。
+4. 查询中可取消一行或全部任务。新查询会清除该行上一次的结果；网络配置变化会取消旧请求，并将已有结果标为“待刷新”。启动、打开面板、切换网络、刷新配置和修改 DNS 都不会自动查询域名或归属地。
+5. 底部更多菜单提供 DB-IP 署名链接、BrowserLeaks 入口和退出操作。
 
-## 手动查询与域名配置
+“DNS 配置入口”表示系统已配置的服务器列表，不能据此确定某次查询实际由哪台服务器响应。点击信息按钮可查看默认、按域名、按接口等解析器配置。`utun…` 只表示系统返回的路由接口，不能证明某个代理出口。显示的耗时包含本机调度、缓存、路由与归属地查询，不是上游 DNS 网络延迟。
 
-- 打开面板时读取当前网络配置并展示已有结果，不自动查询域名或 IP 归属地。
-- 点击单行查询按钮，只查询该域名；点击“全部查询”，查询当前列表中的所有域名。
-- 修改 DNS、网络切换或应用启动时不自动扫描。网络变化后可以更新配置，并把旧查询结果标记为待刷新。
-- 支持添加、编辑、删除域名，并在本机持久化。初次使用时填充默认列表，后续不得覆盖用户修改。
-- 默认域名：`www.google.com`、`www.youtube.com`、`github.com`、`chatgpt.com`、`www.baidu.com`、`www.bilibili.com`、`km.sankuai.com`。
-- 批量查询采用有限并发；每个域名独立显示等待、查询中、成功或失败，一个域名超时不能阻塞其他结果。处理连续点击及取消，防止旧查询覆盖新结果。
+## 修改 DNS
 
-## DNS 修改
+选中服务后，“设为 127.0.0.1”将其手动 DNS 地址列表替换为仅 `127.0.0.1`；“恢复自动”只移除手动地址覆盖，保留搜索域等其他字段。恢复自动不会恢复以前的自定义列表，也不意味着系统不再使用 DNS。将地址设为回环前，应确保本机已有可用的 DNS 服务。
 
-修改对象是用户选定的网络服务，例如 Wi-Fi 或以太网。界面应明确显示服务名称和接口，内部用稳定的 service ID 定位。
+写入由按钮触发，通过 SystemConfiguration 和 Authorization Services 申请系统网络配置权限；系统可能要求管理员授权。应用以普通用户权限运行。保存并应用后，应用重新读取持久配置与系统解析器，分别报告授权取消、保存失败、保存成功但应用失败，以及回读不一致或失败。VPN 等解析器可能继续生效，界面会展示回读到的配置。回读失败时不会继续把旧快照标为当前配置。
 
-“设为 127.0.0.1”将该服务的手动 DNS 地址列表替换为仅 `127.0.0.1`。“恢复自动”移除该服务的手动 DNS 地址覆盖，让系统继续使用网络等来源提供的 DNS；它不恢复历史自定义列表，也不代表系统没有 DNS。仅更新 DNS 服务器地址字段，保留搜索域等其他配置。
+开发和自动化测试没有执行任何真实 DNS 修改。真实写入只由使用者点击上述按钮触发。
 
-推荐使用 `SystemConfiguration` 与 `Authorization Services`：通过 `SCPreferencesCreateWithAuthorization` 创建授权配置会话，读取并修改选定服务的 DNS 协议配置，然后提交并应用。应用以普通用户权限运行，由系统在需要时完成授权。以独立、非 App Sandbox 的 `.app` 直接分发作为本版目标。
+## 用 Xcode 运行
 
-写入后回读持久配置及实际生效的解析器，再显示结果。区分取消授权、保存失败、保存成功但应用失败，以及手动配置已改变但仍有 VPN 等解析器生效。开发、启动和自动化测试均不得擅自修改本机 DNS；真实修改由用户点击对应操作触发。
+本机验证工具链为 Xcode 26.6（17F113）、macOS 26.5 SDK、Swift 6.3.3。
 
-## 查询实现
+1. 双击 `DNSViewer.xcodeproj`，或执行下列命令。
+2. 在 Xcode 顶部选择 `DNSViewer` scheme 和 `My Mac`。
+3. 点击运行按钮（或按 Command-R），再到屏幕顶部菜单栏打开应用。
+4. 用 Xcode 的停止按钮结束调试。独立运行的 `.app` 可从自身底部菜单退出。
 
-| 数据 | 建议实现 | 展示边界 |
-| --- | --- | --- |
-| 当前 DNS | 读取 `scutil --dns`，保留默认、按域名及按接口的配置 | 标为 DNS 配置入口；多台服务器时展示配置列表，不猜测单次请求的实际响应者 |
-| 域名 IP | `DNSServiceGetAddrInfo` 异步查询 IPv4／IPv6 | 使用系统解析器；包含超时、取消和查询资源释放 |
-| 路由接口 | 对每个 IP 分别查询系统路由，如 `/sbin/route -n get` | 显示 `en0`、`utun…` 等接口，不推断最终代理或直连 |
-| 配置变化 | `SCDynamicStore` 与 `NWPathMonitor` | 仅更新配置及结果的新旧状态，不触发扫描 |
-| 域名列表 | `UserDefaults` 或等价轻量本地存储 | 无需后端服务或数据库 |
+```bash
+open '/Users/shun/project/github/spe-shun/dns-viewer/DNSViewer.xcodeproj'
+```
 
-系统 DNS API 不会返回完整转发路径。查询耗时包含本机调度及缓存，不应标成上游 DNS 网络延迟。IPv6 无记录不等同于整个域名查询失败。调用系统程序时使用明确的可执行文件路径和参数数组，不拼接 shell 命令。
+工程默认使用本地临时签名，不需要填写开发团队；关闭 App Sandbox，启用 Hardened Runtime。当前产物供本机运行，未使用 Developer ID 签名或提交 Apple 公证。
 
-## IP 归属地
+## 命令行构建和测试
 
-原始需求参考 [BrowserLeaks IP 页面](https://browserleaks.com/ip/38.181.81.192)。首版使用 [DB-IP Free API](https://db-ip.com/api/free) 查询国家、省／州和城市，并提供 BrowserLeaks 查看入口。
+在仓库目录执行：
 
-已核查免费接口 `https://api.db-ip.com/v2/free/{ip}` 可以返回城市级数据，官方额度为每日 500 次。免费接口不承诺 ASN、运营商或坐标。实现时保留服务返回错误和限流状态，避免使用抓取 BrowserLeaks HTML 的方式。
+```bash
+cd /Users/shun/project/github/spe-shun/dns-viewer
+./scripts/test.sh
+./scripts/build.sh
+open 'dist/DNS Viewer.app'
+```
 
-同一公网 IP 去重查询，归属地可缓存 24 小时，与 DNS 结果分别管理。私网、回环、链路本地和已识别的 Fake-IP／保留地址不发送到公网归属地接口；无法证明是 Fake-IP 时应准确标为保留地址或疑似虚拟地址。位置显示为“IP 归属地”，不表述成精确机房或实际连接节点。
+构建脚本执行 Release `xcodebuild`，生成包含 arm64 和 x86_64 的独立应用，并核验签名。产物输出到 `dist/DNS Viewer.app`；中间文件在 `build/DerivedData`，均被 Git 忽略。测试使用 Swift Testing，默认不访问公网，不申请网络配置授权，不修改系统 DNS。
 
-## 原生界面与工程
+可选只读联网检查需显式启用，会查询 `www.google.com`、系统路由，并向 DB-IP 请求一次 `8.8.8.8` 的归属地。公网服务不可用时该项会失败，不影响离线测试：
 
-使用 Swift、SwiftUI 和 Xcode 工程。目标为 macOS 26+，使用系统原生 Liquid Glass API、菜单、按钮、表单和 `MenuBarExtra` 的窗口样式。遵循系统的深浅色、减少透明度和辅助功能设置，避免多层玻璃叠加影响文本可读性。无需 WebView、Electron 或网页 UI。
+```bash
+DNS_VIEWER_LIVE_TESTS=1 swift test --filter 'LiveQuerySmokeTests|SystemDNSCancellationTests'
+```
 
-创建可在 Xcode 中直接打开、选择 My Mac 后运行的项目，并提供可重复执行的命令行构建方式及独立 `.app` 产物。本机在 2026-11-30 检查到 Xcode 26.6，位于 `/Applications/Xcode.app`；实施时核实实际 SDK 和工具链。使用当前可用的原生设计能力，不为了升级工具链中断开发或擅自修改系统环境。
+原生检查工具无法直接选中仅有菜单栏窗口的应用时，可先退出已有实例，再用下面的开发参数打开同一面板的独立检查窗口。该参数不发起查询或修改配置，普通启动不显示此窗口。
 
-## 验证与交付
+```bash
+open 'dist/DNS Viewer.app' --args --inspect-window
+```
 
-验证重点包括配置解析、IPv4／IPv6、IP 类型判断、域名增删改与持久化、单项及批量手动查询、取消及超时、网络变化后的旧结果处理，以及 DNS 写入时保留无关字段。DNS 配置写入应通过可替换接口测试授权、取消和部分失败情形；不通过自动修改本机网络来完成测试。
+## 实现和数据
 
-交付时应完成实际构建和原生界面检查，提供可运行的 `.app`，并记录已完成、未完成及实际验证的范围。README 中的安装和操作说明要适合第一次开发 macOS 应用的用户独立阅读。
+- `Sources/DNSViewer/` 保存原生界面和应用入口，`DNSViewer.xcodeproj` 是可直接运行的工程。
+- `Sources/DNSViewerCore/` 保存可单独测试的模型、域名存储、系统查询、配置事务和监控；`Package.swift` 提供本地库和测试入口。
+- DNS 使用两个独立的 `DNSServiceGetAddrInfo` 请求收集 IPv4 和 IPv6，各有 7 秒超时并在取消后释放资源。一个地址族没有记录不影响另一族成功；超时可能产生带警告的部分结果。
+- 每个 IP 使用参数数组调用 `/sbin/route -n get`，IPv6 带 `-inet6`，3 秒超时。`/usr/sbin/scutil --dns` 保留所有解析器分组，读取超时为 5 秒。
+- 域名并发最多 3 项，每个域名的 IP 补充查询最多 3 项。同一公网 IP 的归属地请求合并，成功结果在本机缓存 24 小时。网络观察只更新配置和结果新旧状态。
+- 域名列表及归属地缓存使用应用自己的 UserDefaults。域名结果只在本次运行内保留。损坏的域名存储会显示错误，启动时不会用默认列表静默覆盖。
+
+[DB-IP Free](https://db-ip.com/api/free) 提供国家、省／州和城市，官方免费额度为每日 500 次，不保证 ASN、运营商或坐标。归属地并不代表精确机房或实际连接节点。HTTP 请求超时为 6 秒，资源总超时为 8 秒；服务限流或临时封禁时退避，不在后台自动重试。失败摘要旁的信息按钮可查看完整服务错误。
+
+私网、回环、链路本地、共享和已识别的保留地址不会发给公网归属地接口。`198.18.0.0/15` 标为基准测试保留地址，不武断认定为 Fake-IP。公网 IP 的 BrowserLeaks 链接只在用户点击时打开；应用不抓取该网站。
+
+## 验证记录
+
+2026-11-30 已完成 Release 双架构构建、本地签名校验和离线自动化测试。测试覆盖配置分组解析、DNS 地址字段替换与其他字段保留、授权取消和部分失败、IP 分类、双栈结果合并、归属地缓存与共享请求、限流、域名持久化、有限并发、取消与旧请求隔离、网络变化后的结果失效。
+
+真实只读检查读取到 6 个网络服务、8 个解析器，当前 DNS 配置入口为 `127.0.0.1`，主接口为 Wi-Fi `en0`。手动查询 Google 返回 8 个 IPv4，路由均为 `utun1024`；本次系统没有返回 IPv6。立即取消与极短超时均正常结束。IPv6 数据处理通过替身测试覆盖，但本机本次网络未验证真实 IPv6 成功结果。
+
+原生界面已通过同一面板的检查窗口验证：首次打开所有域名均为“未查询”、单行查询、结果展开、域名输入校验和配置详情。未点击任何 DNS 写入按钮；系统授权弹窗及真实写入后的网络行为仍需用户在实际使用时确认。菜单栏专用窗口未被自动化检查工具直接选中。
+
+当前网络的 DB-IP Free 请求返回 `TEMPORARY_BLOCKED`，因此真实归属地成功响应尚未验证。应用正确显示该错误，模拟成功、错误及限流路径已经测试。该服务限制不影响 DNS 地址和系统路由的展示。
+
+本版不实现完整 DNS 转发链、CNAME 追踪、Clash 上游适配、代理规则或代理出口分析。
 
 ## 参考
 
 - [SwiftUI Liquid Glass](https://developer.apple.com/documentation/TechnologyOverviews/adopting-liquid-glass)
 - [MenuBarExtra](https://developer.apple.com/documentation/swiftui/menubarextra)
-- [系统网络 API 选择](https://developer.apple.com/documentation/technotes/tn3151-choosing-the-right-networking-api)
-- [SCPreferencesCreateWithAuthorization](https://developer.apple.com/documentation/systemconfiguration/scpreferencescreatewithauthorization(_:_:_:_:))
+- [SystemConfiguration 授权配置](https://developer.apple.com/documentation/systemconfiguration/scpreferencescreatewithauthorization(_:_:_:_:))
 - [DB-IP Free API](https://db-ip.com/api/free)

@@ -102,8 +102,18 @@ public struct DomainRow: Identifiable, Sendable {
             selectedServiceID = snapshot.services.first(where: { $0.isEnabled && $0.interfaceName == snapshot.primaryInterface })?.id ?? snapshot.services.first(where: { $0.isEnabled })?.id ?? snapshot.services.first?.id ?? ""
         }
     }
-    public func writeDNS(_ action: DNSWriteAction) async {
-        guard !isWriting, configuration != nil, !selectedServiceID.isEmpty else { return }
+    public func writeDNS(_ action: DNSWriteAction, expectedServiceID: String? = nil) async {
+        guard !isWriting else { return }
+        if let expectedServiceID,
+           expectedServiceID != selectedServiceID || configuration?.services.contains(where: { $0.id == expectedServiceID }) != true {
+            writeMessage = "网络服务已变化，请重新打开 DNS 设置。"
+            return
+        }
+        guard let currentConfiguration = configuration, !selectedServiceID.isEmpty else { return }
+        guard currentConfiguration.services.contains(where: { $0.id == selectedServiceID }) else {
+            writeMessage = "网络服务已变化，请重新打开 DNS 设置。"
+            return
+        }
         let serviceID = selectedServiceID
         isWriting = true; writeMessage = nil
         let result = await configurationProvider.write(serviceID: serviceID, action: action)

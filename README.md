@@ -1,6 +1,6 @@
 # DNS Viewer
 
-DNS Viewer 是 macOS 26+ 原生菜单栏工具，使用 Swift 6、SwiftUI、AppKit 原生菜单栏面板和系统 Liquid Glass 组件。应用已实现并可直接构建运行，无第三方代码依赖。
+DNS Viewer 是 macOS 26+ 原生菜单栏工具，使用 Swift 6、SwiftUI、AppKit 原生菜单栏面板和系统 Liquid Glass 组件。界面采用本地矢量网络徽章、域名图标、卡片和地址分组，没有外部图片依赖或持续装饰动画。应用可直接构建运行，无第三方代码依赖。
 
 ## 打开和使用
 
@@ -22,9 +22,9 @@ open '/Users/shun/project/github/spe-shun/dns-viewer/dist/DNS Viewer.app'
 
 ## 修改 DNS
 
-选中服务后，打开右侧“DNS 设置”菜单。“设为 127.0.0.1”将其手动 DNS 地址列表替换为仅 `127.0.0.1`；“恢复自动”只移除手动地址覆盖，保留搜索域等其他字段。恢复自动不会恢复以前的自定义列表，也不意味着系统不再使用 DNS。将地址设为回环前，应确保本机已有可用的 DNS 服务。
+选中服务后，点击右侧滑杆图标打开“DNS 设置”菜单。“设为 127.0.0.1”将其手动 DNS 地址列表替换为仅 `127.0.0.1`；“恢复自动”只移除手动地址覆盖，保留搜索域等其他字段。恢复自动不会恢复以前的自定义列表，也不意味着系统不再使用 DNS。将地址设为回环前，应确保本机已有可用的 DNS 服务。
 
-写入由按钮触发，通过 SystemConfiguration 和 Authorization Services 申请系统网络配置权限；系统可能要求管理员授权。应用以普通用户权限运行。保存并应用后，应用重新读取持久配置与系统解析器，分别报告授权取消、保存失败、保存成功但应用失败，以及回读不一致或失败。VPN 等解析器可能继续生效，界面会展示回读到的配置。回读失败时不会继续把旧快照标为当前配置。
+菜单会记住所显示的服务；若操作前服务已变化或消失，则提示重新打开菜单，不会改写自动切换后的另一个服务。写入由按钮触发，通过 SystemConfiguration 和 Authorization Services 申请系统网络配置权限；系统可能要求管理员授权。应用以普通用户权限运行。保存并应用后，应用重新读取持久配置与系统解析器，分别报告授权取消、保存失败、保存成功但应用失败，以及回读不一致或失败。VPN 等解析器可能继续生效，界面会展示回读到的配置。回读失败时不会继续把旧快照标为当前配置。
 
 开发和自动化测试没有执行任何真实 DNS 修改。真实写入只由使用者点击上述按钮触发。
 
@@ -68,9 +68,21 @@ DNS_VIEWER_LIVE_TESTS=1 swift test --filter 'LiveQuerySmokeTests|SystemDNSCancel
 open 'dist/DNS Viewer.app' --args --inspect-menu
 ```
 
+## 性能检查
+
+可对已经运行的本仓库应用做只读采样。先用 `pgrep -fl 'DNS Viewer.app/Contents/MacOS/DNS Viewer'` 找到 PID，再执行下面的命令，将 `12345` 替换为实际 PID，输出目录使用新的绝对路径：
+
+```bash
+python3 scripts/sample-performance.py --pid 12345 --duration 60 --interval 1 \
+  --output-dir /Users/shun/project/github/spe-shun/dns-viewer/build/performance/check-1 \
+  --footprint
+```
+
+脚本不会启动应用、操作界面或发起查询。它只接受本仓库生成的应用进程，输出 CPU、RSS 和可选的 physical footprint；RSS 与 physical footprint 是不同指标，不能混用。分别记录操作期间、展开结果静置、收起面板三个场景，比较时保留 PID 和版本。卡死现场可用 `sample <PID> 3 1 -file build/performance/hang.txt` 保存主线程栈。
+
 ## 实现和数据
 
-- `Sources/DNSViewer/` 保存原生界面和应用入口，`DNSViewer.xcodeproj` 是可直接运行的工程。
+- `Sources/DNSViewer/` 保存原生界面和应用入口，`DNSViewer.xcodeproj` 是可直接运行的工程。`VisualIdentity.swift` 绘制静态矢量图标；`NativeMenuButton.swift` 只在点击时构造 AppKit 菜单，菜单关闭后才执行操作。面板中的域名列表使用普通 `VStack`，避免菜单桥接与延迟布局的更新反馈。
 - `Sources/DNSViewerCore/` 保存可单独测试的模型、域名存储、系统查询、配置事务和监控；`Package.swift` 提供本地库和测试入口。
 - DNS 使用两个独立的 `DNSServiceGetAddrInfo` 请求收集 IPv4 和 IPv6，各有 7 秒超时并在取消后释放资源。一个地址族没有记录不影响另一族成功；超时可能产生带警告的部分结果。
 - 每个 IP 使用参数数组调用 `/sbin/route -n get`，IPv6 带 `-inet6`，3 秒超时。`/usr/sbin/scutil --dns` 保留所有解析器分组，读取超时为 5 秒。
@@ -102,6 +114,10 @@ HTTP 请求超时为 6 秒，资源总超时为 8 秒。限流会退避，不在
 此前 DB-IP Free 在当前网络返回 `TEMPORARY_BLOCKED`。现已导入既有 Proxycheck 账号并在应用内手动查询成功：Google 的 8 个 IP 返回 United States · California · Mountain View。凭据未输出或落入仓库，原节点检测应用的配置未修改。
 
 针对后续反馈的屏幕越界，已将菜单面板改为有明确尺寸约束的 NSPanel，并以实际显示器的 visibleFrame 和安全区域定位。小屏、负坐标副屏、上下排列屏幕、隐藏锚点等几何用例通过；本机实际外框为 480×560 点，已核对完全处于可用屏幕内。原生检查确认展开 8 个地址不改变外框大小、内部滚动可访问末尾域名，底部操作始终在面板内。
+
+2026-11-30 后续卡死现场采样显示：CPU 98.9%，physical footprint 3.7 GB，主线程持续停留在 SwiftUI 视图事务和菜单适配更新中。已将菜单改成点击时才创建的原生 NSMenu，并移除列表的延迟布局与重复分组计算。新版完成 5 分钟连续观测，期间验证打开菜单、编辑输入和保存、全部查询、展开地址、内部滚动及面板收起：平均 CPU 0.8%，1 秒采样区间峰值 23.8%，结束时 physical footprint 52.3 MB、峰值 53.6 MB。独立线程采样显示主线程正常等待事件，未再出现该更新循环。原始证据保存在本地 `build/performance/hang-before.txt`、`build/performance/final-interaction/` 和 `build/performance/final-foreground-sample.txt`，不提交进仓库；这些结果代表本次观测窗口。
+
+新版还通过了 DNS 菜单打开期间服务变化的替身回归测试，并重新完成 Release 双架构构建和离线测试。视觉资源全部本地绘制，常见域名使用装饰性图标，其他域名使用稳定颜色的首字母，不会自动获取 favicon。未操作任何真实 DNS 写入入口。
 
 本版不实现完整 DNS 转发链、CNAME 追踪、Clash 上游适配、代理规则或代理出口分析。
 

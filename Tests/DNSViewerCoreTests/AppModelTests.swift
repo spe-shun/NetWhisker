@@ -41,6 +41,7 @@ private actor ModelConfigurationProvider: DNSConfigurationProviding {
             resolvers: [DNSResolver(id: "default", nameservers: [server])])
     }
     func setServer(_ server: String) { snapshot = Self.makeSnapshot(server) }
+    func setSnapshot(_ value: DNSConfigurationSnapshot) { snapshot = value }
     func setReadFailure(_ fails: Bool) { readFails = fails }
     func setWriteResult(_ result: DNSWriteResult) { writeResult = result }
     func pauseWrites() { holdWrites = true }
@@ -95,6 +96,52 @@ struct AppModelTests {
             await model.writeDNS(.loopback)
             #expect(await provider.writes == 1)
             #expect(await engine.calls.isEmpty)
+        }
+    }
+
+    @Test func DNSMenuCannotWriteToReplacementNetworkService() async throws {
+        try await withStore { store, _ in
+            let engine = ControlledQueryEngine()
+            let provider = ModelConfigurationProvider()
+            let model = AppModel(engine: engine, configurationProvider: provider, store: store)
+            await model.refreshConfiguration()
+            let menuServiceID = model.selectedServiceID
+            #expect(menuServiceID == "service-1")
+            // The menu still displays Wi-Fi while a network update selects a new service.
+            await provider.setSnapshot(DNSConfigurationSnapshot(
+                services: [NetworkServiceInfo(id: "service-2", name: "Ethernet", interfaceName: "en7")],
+                resolvers: [DNSResolver(id: "default", nameservers: ["192.0.2.53"])]))
+            await model.refreshConfiguration()
+            #expect(model.selectedServiceID == "service-2")
+            await model.writeDNS(.loopback, expectedServiceID: menuServiceID)
+            #expect(await provider.writes == 0)
+            #expect(model.writeMessage == "网络服务已变化，请重新打开 DNS 设置。")
+            #expect(!model.isWriting)
+            #expect(await engine.calls.isEmpty)
+        }
+    }
+
+    @Test func DNSMenuWithMatchingServiceCanWrite() async throws {
+        try await withStore { store, _ in
+            let provider = ModelConfigurationProvider()
+            let model = AppModel(engine: ControlledQueryEngine(), configurationProvider: provider, store: store)
+            await model.refreshConfiguration()
+            await model.writeDNS(.loopback, expectedServiceID: model.selectedServiceID)
+            #expect(await provider.writes == 1)
+            #expect(model.writeMessage == "已更新")
+        }
+    }
+
+    @Test func DNSMenuCannotWriteMissingServiceEvenIfSelectionStillMatches() async throws {
+        try await withStore { store, _ in
+            let provider = ModelConfigurationProvider()
+            let model = AppModel(engine: ControlledQueryEngine(), configurationProvider: provider, store: store)
+            await model.refreshConfiguration()
+            // Selection is public for UI binding; stale IDs must never bypass validation.
+            model.selectedServiceID = "removed-service"
+            await model.writeDNS(.automatic, expectedServiceID: "removed-service")
+            #expect(await provider.writes == 0)
+            #expect(model.writeMessage == "网络服务已变化，请重新打开 DNS 设置。")
         }
     }
 

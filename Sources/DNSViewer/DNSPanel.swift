@@ -4,66 +4,79 @@ import DNSViewerCore
 
 struct DNSPanel: View {
     @Bindable var model: AppModel
+    let width: CGFloat
+    let height: CGFloat
     @State private var showResolvers = false
 
     var body: some View {
         VStack(spacing: 0) {
-            networkHeader
-            Divider()
-            HStack(spacing: 10) {
-                Button { DomainEditorWindow.shared.present(model: model, entry: nil) } label: {
-                    Label("添加域名", systemImage: "plus")
-                }.buttonStyle(.borderless)
-                Spacer()
-                if model.isQuerying {
-                    Button("取消") { model.cancelAll() }.buttonStyle(.borderless)
-                }
-                Button("全部查询", systemImage: "arrow.clockwise") { model.queryAll() }
-                    .buttonStyle(.glassProminent).controlSize(.small)
-                    .disabled(model.rows.isEmpty)
-            }
-            .padding(.horizontal, 16).padding(.vertical, 12)
             ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(model.rows) { row in
-                        DomainResultRow(row: row, model: model)
-                        if row.id != model.rows.last?.id { Divider().padding(.horizontal, 16) }
+                VStack(spacing: 0) {
+                    networkHeader
+                    Divider()
+                    queryToolbar
+                    LazyVStack(spacing: 0) {
+                        ForEach(model.rows) { row in
+                            DomainResultRow(row: row, model: model)
+                            if row.id != model.rows.last?.id { Divider().padding(.horizontal, 16) }
+                        }
+                        if model.rows.isEmpty {
+                            ContentUnavailableView("没有域名", systemImage: "globe").padding()
+                        }
                     }
-                    if model.rows.isEmpty {
-                        ContentUnavailableView("没有域名", systemImage: "globe").padding()
+                    if let error = model.editingError { errorText(error) }
+                    if !locationErrors.isEmpty {
+                        Divider()
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(locationErrors, id: \.text) { error in
+                                LocationNotice(location: error)
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 16).padding(.vertical, 10)
                     }
                 }
             }
-            .frame(height: 350)
-            if let error = model.editingError { errorText(error) }
-            if !locationErrors.isEmpty {
-                Divider()
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(locationErrors, id: \.text) { error in
-                        LocationNotice(location: error)
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
-            HStack {
-                Menu {
-                    Link("IP 归属地由 DB-IP 提供", destination: URL(string: "https://db-ip.com")!)
-                    Link("BrowserLeaks", destination: URL(string: "https://browserleaks.com/ip")!)
-                    Divider()
-                    Button("退出 DNS Viewer") { NSApplication.shared.terminate(nil) }
-                        .keyboardShortcut("q")
-                } label: { Image(systemName: "ellipsis.circle") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("更多")
-                Spacer()
-                if model.isLoadingConfiguration { ProgressView().controlSize(.mini) }
-                Button { Task { await model.refreshConfiguration() } } label: {
-                    Label("刷新配置", systemImage: "arrow.clockwise")
-                }.buttonStyle(.borderless).help("只读取系统配置，不查询域名或 IP 归属地")
-            }.font(.caption).foregroundStyle(.secondary)
-                .padding(.horizontal, 16).padding(.vertical, 10)
+            footer
         }
-        .frame(width: 480)
+        .frame(width: width, height: height, alignment: .top)
+    }
+
+    private var queryToolbar: some View {
+        HStack(spacing: 10) {
+            Button { DomainEditorWindow.shared.present(model: model, entry: nil) } label: {
+                Label("添加域名", systemImage: "plus")
+            }.buttonStyle(.borderless)
+            Spacer()
+            if model.isQuerying {
+                Button("取消") { model.cancelAll() }.buttonStyle(.borderless)
+            }
+            Button("全部查询", systemImage: "arrow.clockwise") { model.queryAll() }
+                .buttonStyle(.glassProminent).controlSize(.small)
+                .disabled(model.rows.isEmpty)
+        }.padding(.horizontal, 16).padding(.vertical, 12)
+    }
+
+    private var footer: some View {
+        HStack {
+            Menu {
+                Link("Proxycheck", destination: URL(string: "https://proxycheck.io")!)
+                Link("DB-IP", destination: URL(string: "https://db-ip.com")!)
+                Link("BrowserLeaks", destination: URL(string: "https://browserleaks.com/ip")!)
+                Divider()
+                Button("退出 DNS Viewer") { NSApplication.shared.terminate(nil) }
+                    .keyboardShortcut("q")
+            } label: { Image(systemName: "ellipsis.circle") }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("更多")
+            Spacer()
+            if model.isLoadingConfiguration { ProgressView().controlSize(.mini) }
+            Button { Task { await model.refreshConfiguration() } } label: {
+                Label("刷新配置", systemImage: "arrow.clockwise")
+            }.buttonStyle(.borderless).help("只读取系统配置，不查询域名或 IP 归属地")
+        }.font(.caption).foregroundStyle(.secondary)
+            .padding(.horizontal, 16).padding(.vertical, 10)
     }
 
     private var networkHeader: some View {
@@ -74,7 +87,7 @@ struct DNSPanel: View {
                     ForEach(model.configuration?.services ?? [], id: \.id) { service in
                         Text("\(service.name) · \(service.interfaceName)\(service.isEnabled ? "" : "（停用）")").tag(service.id)
                     }
-                }.labelsHidden().accessibilityLabel("网络服务").fixedSize()
+                }.labelsHidden().accessibilityLabel("网络服务").frame(maxWidth: .infinity, alignment: .leading)
                     .disabled(model.isWriting)
                 Spacer(minLength: 0)
                 Menu("DNS 设置") {

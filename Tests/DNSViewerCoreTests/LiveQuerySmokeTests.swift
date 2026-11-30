@@ -72,3 +72,17 @@ private actor DNSCancellationGate {
         continuation = nil
     }
 }
+
+/// Separate opt-in for an authorized account lookup. Never runs as part of normal tests.
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["DNS_VIEWER_ACCOUNT_LIVE_TESTS"] == "1"))
+struct AccountLocationLiveSmokeTests {
+    @Test func explicitPublicIPUsingConfiguredAccount() async throws {
+        let store = LocationCredentialStore()
+        let primary = try store.credential(for: .proxycheck)
+        let secondary = try store.credential(for: .ipinfo)
+        try #require(primary != nil || secondary != nil, "An account must be configured for this explicit smoke test")
+        let result = try await SystemIPLocationService(defaults: nil).locate(ip: "8.8.8.8")
+        print("LIVE account location 8.8.8.8: \(result.status.rawValue), \(result.text)")
+        #expect(result.status == .available)
+    }
+}

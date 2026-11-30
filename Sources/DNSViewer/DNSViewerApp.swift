@@ -5,6 +5,21 @@ import DNSViewerCore
 @main
 @MainActor enum DNSViewerApp {
     static func main() {
+        let arguments = ProcessInfo.processInfo.arguments
+        if let index = arguments.firstIndex(of: "--import-location-credentials") {
+            guard arguments.indices.contains(index + 1) else {
+                FileHandle.standardError.write(Data("缺少归属地配置文件路径。\n".utf8))
+                exit(1)
+            }
+            do {
+                let providers = try LocationCredentialStore.importRuntimeConfiguration(at: URL(fileURLWithPath: arguments[index + 1]))
+                print("已导入：" + providers.joined(separator: "、"))
+            } catch {
+                FileHandle.standardError.write(Data("归属地凭据导入失败，请检查指定文件和钥匙串访问权限。\n".utf8))
+                exit(1)
+            }
+            return
+        }
         let application = NSApplication.shared
         let delegate = AppDelegate()
         application.delegate = delegate
@@ -13,13 +28,17 @@ import DNSViewerCore
     }
 }
 
-/// Own the native status item and popover independently of transient SwiftUI views.
-/// Editors use their own NSWindow and survive the popover closing.
+/// Owns a screen-bounded native panel; result and error text only scroll inside it.
+/// Editors use their own NSWindow and survive the status panel closing.
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = AppModel()
     private var statusItem: NSStatusItem?
-    private let popover = NSPopover()
+    private var panel: StatusPanel?
+    private var hostingView: NSHostingView<DNSPanel>?
     private var inspectionController: NSWindowController?
+    private var localEventMonitor: Any?
+    private var globalEventMonitor: Any?
+    private var trackingMenus = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMainMenu()
@@ -31,10 +50,16 @@ import DNSViewerCore
             button.action = #selector(togglePanel(_:))
         }
         statusItem = item
-        popover.behavior = .transient
-        popover.contentViewController = NSHostingController(rootView: DNSPanel(model: model))
+        NotificationCenter.default.addObserver(self, selector: #selector(screenParametersChanged(_:)),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(windowBecameKey(_:)),
+            name: NSWindow.didBecomeKeyNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(menuBeganTracking(_:)),
+            name: NSMenu.didBeginTrackingNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(menuEndedTracking(_:)),
+            name: NSMenu.didEndTrackingNotification, object: nil)
         model.start()
-        // Shows the real status-item popover through the same action as a click.
+        // Shows the real status-item panel through the same action as a click.
         // No separate inspection window, domain query or DNS write is involved.
         if ProcessInfo.processInfo.arguments.contains("--inspect-menu") {
             let launcher = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 220, height: 90),
@@ -74,10 +99,145 @@ import DNSViewerCore
     }
 
     @objc private func togglePanel(_ sender: Any?) {
-        if popover.isShown { popover.performClose(sender); return }
-        guard let button = statusItem?.button else { return }
+        if panel?.isVisible == true { closePanel(); return }
+        guard let frame = PanelPlacement.frame(for: statusItem?.button) else { return }
+        if panel == nil { createPanel(frame: frame) }
+        updatePanel(frame: frame)
         NSApp.activate()
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        popover.contentViewController?.view.window?.makeKey()
+        panel?.makeKeyAndOrderFront(nil)
+        installDismissalMonitors()
+        logPanelGeometry(event: "shown")
     }
+
+    private func createPanel(frame: CGRect) {
+        let panel = StatusPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.title = "DNS Viewer"
+        panel.isReleasedWhenClosed = false
+        panel.isFloatingPanel = true
+        panel.becomesKeyOnlyIfNeeded = false
+        panel.hidesOnDeactivate = false
+        panel.level = .floating
+        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient]
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.animationBehavior = .none
+        panel.onCancel = { [weak self] in self?.closePanel() }
+
+        let glass = NSGlassEffectView(frame: CGRect(origin: .zero, size: frame.size))
+        glass.style = .regular
+        glass.cornerRadius = 16
+        let hosting = NSHostingView(rootView: DNSPanel(model: model, width: frame.width, height: frame.height))
+        hosting.sizingOptions = []
+        hosting.frame = glass.bounds
+        hosting.autoresizingMask = [.width, .height]
+        glass.contentView = hosting
+        panel.contentView = glass
+        self.panel = panel
+        hostingView = hosting
+    }
+
+    private func updatePanel(frame: CGRect) {
+        guard let panel else { return }
+        if panel.frame.size != frame.size {
+            hostingView?.rootView = DNSPanel(model: model, width: frame.width, height: frame.height)
+        }
+        panel.setFrame(frame, display: panel.isVisible)
+    }
+
+    private func closePanel() {
+        panel?.orderOut(nil)
+        if let localEventMonitor { NSEvent.removeMonitor(localEventMonitor) }
+        if let globalEventMonitor { NSEvent.removeMonitor(globalEventMonitor) }
+        localEventMonitor = nil
+        globalEventMonitor = nil
+    }
+
+    private func installDismissalMonitors() {
+        guard localEventMonitor == nil else { return }
+        localEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] event in
+            let consumed = MainActor.assumeIsolated {
+                guard let self, let panel = self.panel, panel.isVisible else { return false }
+                if event.type == .keyDown {
+                    if event.keyCode == 53, self.trackingMenus == 0, NSApp.keyWindow === panel {
+                        self.closePanel()
+                        return true
+                    }
+                    return false
+                }
+                // Native menus and child popovers manage their own tracking and dismissal.
+                if self.trackingMenus > 0 || self.belongsToPanel(event.window) {
+                    return false
+                }
+                if let statusWindow = self.statusItem?.button?.window, event.window === statusWindow { return false }
+                if let window = event.window, window.level >= .popUpMenu { return false }
+                self.closePanel()
+                return false
+            }
+            return consumed ? nil : event
+        }
+        globalEventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.closePanel() }
+        }
+    }
+
+    private func belongsToPanel(_ window: NSWindow?) -> Bool {
+        var current = window
+        while let candidate = current {
+            if candidate === panel { return true }
+            current = candidate.parent
+        }
+        return false
+    }
+
+    @objc private func screenParametersChanged(_ notification: Notification) {
+        guard panel?.isVisible == true else { return }
+        guard let frame = PanelPlacement.frame(for: statusItem?.button) else { closePanel(); return }
+        updatePanel(frame: frame)
+        logPanelGeometry(event: "screenChanged")
+    }
+
+    private func logPanelGeometry(event: String) {
+        guard ProcessInfo.processInfo.arguments.contains("--inspect-menu") else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let panel = self?.panel, panel.isVisible else { return }
+            let frame = panel.frame
+            let screen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) }) ?? panel.screen
+            guard let visible = screen?.visibleFrame else { return }
+            func values(_ rect: CGRect) -> [String: Double] {
+                ["x": Double(rect.origin.x), "y": Double(rect.origin.y),
+                 "width": Double(rect.width), "height": Double(rect.height)]
+            }
+            let observation: [String: Any] = ["event": event, "panelFrame": values(frame),
+                "contentBounds": values(panel.contentView?.bounds ?? .zero),
+                "visibleFrame": values(visible), "contained": visible.contains(frame)]
+            if let data = try? JSONSerialization.data(withJSONObject: observation, options: [.sortedKeys]) {
+                FileHandle.standardOutput.write(Data("DNS_VIEWER_PANEL_QA ".utf8) + data + Data("\n".utf8))
+            }
+        }
+    }
+
+    @objc private func windowBecameKey(_ notification: Notification) {
+        guard panel?.isVisible == true, let window = notification.object as? NSWindow,
+              !belongsToPanel(window), window.styleMask.contains(.titled) else { return }
+        // In particular, opening the independent editor dismisses only this panel.
+        closePanel()
+    }
+
+    @objc private func menuBeganTracking(_ notification: Notification) { trackingMenus += 1 }
+    @objc private func menuEndedTracking(_ notification: Notification) { trackingMenus = max(0, trackingMenus - 1) }
+
+    func applicationDidResignActive(_ notification: Notification) { closePanel() }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        closePanel()
+        NotificationCenter.default.removeObserver(self)
+    }
+}
+
+@MainActor private final class StatusPanel: NSPanel {
+    var onCancel: (() -> Void)?
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+    override func cancelOperation(_ sender: Any?) { onCancel?() }
 }

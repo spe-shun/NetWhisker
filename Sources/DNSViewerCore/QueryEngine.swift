@@ -55,7 +55,7 @@ public final class SystemDomainQueryEngine: DomainQuerying, Sendable {
     private let resolver: any DNSAddressResolving
     private let router: any IPRouteLookingUp
     private let locator: any IPLocating
-    public init(resolver: any DNSAddressResolving = SystemDNSResolver(), router: any IPRouteLookingUp = SystemRouteLookup(), locator: any IPLocating = DBIPLocationService()) {
+    public init(resolver: any DNSAddressResolving = SystemDNSResolver(), router: any IPRouteLookingUp = SystemRouteLookup(), locator: any IPLocating = SystemIPLocationService()) {
         self.resolver = resolver; self.router = router; self.locator = locator
     }
     public func query(domain: String) async throws -> DomainQueryResult {

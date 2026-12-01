@@ -9,7 +9,7 @@ public struct IPLocationResult: Sendable, Codable, Equatable {
     public init(text: String, status: Status) { self.text = text; self.status = status }
 }
 
-public struct AddressResult: Identifiable, Sendable, Equatable {
+public struct AddressResult: Identifiable, Sendable, Codable, Equatable {
     public var id: String { ip }
     public let ip: String
     public let family: String
@@ -22,7 +22,7 @@ public struct AddressResult: Identifiable, Sendable, Equatable {
     }
 }
 
-public struct DomainQueryResult: Sendable, Equatable {
+public struct DomainQueryResult: Sendable, Codable, Equatable {
     public let domain: String
     public let addresses: [AddressResult]
     /// Wall time for the complete local operation; never an upstream DNS latency measurement.

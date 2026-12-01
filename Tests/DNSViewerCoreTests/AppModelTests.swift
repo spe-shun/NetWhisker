@@ -16,9 +16,9 @@ private actor ControlledQueryEngine: DomainQuerying {
             maximumActive = max(maximumActive, continuations.count)
         }
     }
-    func succeed(_ index: Int, elapsed: TimeInterval = 1) {
+    func succeed(_ index: Int, elapsed: TimeInterval = 1, addresses: [AddressResult] = [], warnings: [String] = []) {
         guard let continuation = continuations.removeValue(forKey: index) else { return }
-        continuation.resume(returning: DomainQueryResult(domain: calls[index], addresses: [], elapsed: elapsed, warnings: []))
+        continuation.resume(returning: DomainQueryResult(domain: calls[index], addresses: addresses, elapsed: elapsed, warnings: warnings))
     }
     func fail(_ index: Int) {
         continuations.removeValue(forKey: index)?.resume(throwing: TestError.failed)
@@ -183,10 +183,11 @@ struct AppModelTests {
         }
     }
 
-    @Test func cancelledRequestCannotOverwriteReplacement() async throws {
-        try await withStore { store, _ in
+    @Test func cancelledRequestCannotOverwriteReplacementOrItsPersistedRecord() async throws {
+        try await withStore { store, defaults in
             let engine = ControlledQueryEngine()
-            let model = AppModel(engine: engine, configurationProvider: ModelConfigurationProvider(), store: store, concurrency: 2)
+            let provider = ModelConfigurationProvider()
+            let model = AppModel(engine: engine, configurationProvider: provider, store: store, concurrency: 2)
             let id = try #require(model.rows.first?.id)
             model.query(id)
             try await eventually { await engine.calls.count == 1 }
@@ -194,13 +195,22 @@ struct AppModelTests {
             try await eventually { await engine.calls.count == 2 }
             await engine.succeed(1, elapsed: 2)
             try await eventually { model.rows[0].result?.elapsed == 2 }
+            let savedDate = model.rows[0].queriedAt
             await engine.succeed(0, elapsed: 99)
-            // Pump an independent completion after the stale completion to settle the main actor.
+            // Both slots must become free before these two sentinels can start. This
+            // guarantees the stale callback has actually passed through AppModel.
             model.query(model.rows[1].id)
-            try await eventually { await engine.calls.count == 3 }
+            model.query(model.rows[2].id)
+            try await eventually { await engine.calls.count == 4 }
             await engine.succeed(2)
-            try await eventually { model.rows[1].phase == .succeeded }
+            await engine.succeed(3)
+            try await eventually { model.rows[1].phase == .succeeded && model.rows[2].phase == .succeeded }
             #expect(model.rows[0].result?.elapsed == 2)
+            let restored = AppModel(engine: ControlledQueryEngine(), configurationProvider: provider,
+                                    store: DomainStore(defaults: defaults))
+            #expect(restored.rows[0].result?.elapsed == 2)
+            #expect(restored.rows[0].queriedAt == savedDate)
+            #expect(restored.rows[0].phase == .succeeded)
         }
     }
 
@@ -254,34 +264,221 @@ struct AppModelTests {
     }
 
     @Test(arguments: [false, true])
-    func requeryClearsPreviousResultBeforeFailureOrCancellation(batch: Bool) async throws {
-        try await withStore { store, _ in
+    func requeryRetainsPreviousResultThroughFailureCancellationAndRestart(batch: Bool) async throws {
+        try await withStore { store, defaults in
             try store.save([DomainEntry(domain: "example.com")])
             let engine = ControlledQueryEngine()
-            let model = AppModel(engine: engine, configurationProvider: ModelConfigurationProvider(), store: store)
+            let provider = ModelConfigurationProvider()
+            let model = AppModel(engine: engine, configurationProvider: provider, store: store, concurrency: 1)
             await model.refreshConfiguration()
             let id = try #require(model.rows.first?.id)
             model.query(id)
             try await eventually { await engine.calls.count == 1 }
-            await engine.succeed(0)
+            await engine.succeed(0, elapsed: 12)
             try await eventually { model.rows[0].phase == .succeeded }
-            #expect(model.rows[0].result != nil)
-            #expect(model.rows[0].queriedAt != nil)
-            #expect(!model.rows[0].dnsServers.isEmpty)
+            let original = model.rows[0]
             if batch { model.queryAll() } else { model.query(id) }
-            #expect(model.rows[0].result == nil)
-            #expect(model.rows[0].queriedAt == nil)
-            #expect(model.rows[0].dnsServers.isEmpty)
+            #expect(model.rows[0].result == original.result)
+            #expect(model.rows[0].queriedAt == original.queriedAt)
+            #expect(model.rows[0].dnsServers == original.dnsServers)
             try await eventually { await engine.calls.count == 2 }
+            let duringRefresh = AppModel(engine: ControlledQueryEngine(), configurationProvider: provider,
+                                         store: DomainStore(defaults: defaults))
+            #expect(duringRefresh.rows[0].phase == .succeeded)
+            #expect(duringRefresh.rows[0].result == original.result)
+            #expect(duringRefresh.rows[0].queriedAt == original.queriedAt)
             await engine.fail(1)
             try await eventually { !model.isQuerying }
-            #expect(model.rows[0].result == nil)
+            if case .failed = model.rows[0].phase {} else { Issue.record("本次失败状态必须保留") }
+            #expect(model.rows[0].result == original.result)
+            #expect(model.rows[0].queriedAt == original.queriedAt)
+            let afterFailure = AppModel(engine: ControlledQueryEngine(), configurationProvider: provider,
+                                        store: DomainStore(defaults: defaults))
+            #expect(afterFailure.rows[0].phase == model.rows[0].phase)
+            #expect(afterFailure.rows[0].result == original.result)
+            #expect(afterFailure.rows[0].queriedAt == original.queriedAt)
             model.query(id)
             try await eventually { await engine.calls.count == 3 }
+            let restartingAgain = AppModel(engine: ControlledQueryEngine(), configurationProvider: provider,
+                                           store: DomainStore(defaults: defaults))
+            #expect(restartingAgain.rows[0].phase == afterFailure.rows[0].phase)
             model.cancel(id)
-            await engine.succeed(2)
             #expect(model.rows[0].phase == .cancelled)
-            #expect(model.rows[0].result == nil)
+            #expect(model.rows[0].result == original.result)
+            #expect(model.rows[0].queriedAt == original.queriedAt)
+            await engine.succeed(2, elapsed: 99)
+            // With one slot, the sentinel starts only after the cancelled callback settles.
+            try model.saveDomain("sentinel.example.com")
+            model.query(model.rows[1].id)
+            try await eventually { await engine.calls.count == 4 }
+            await engine.succeed(3)
+            try await eventually { model.rows[1].phase == .succeeded }
+            let afterCancel = AppModel(engine: ControlledQueryEngine(), configurationProvider: provider,
+                                       store: DomainStore(defaults: defaults))
+            #expect(afterCancel.rows[0].phase == .cancelled)
+            #expect(afterCancel.rows[0].result == original.result)
+            #expect(afterCancel.rows[0].queriedAt == original.queriedAt)
+            #expect(afterCancel.rows[0].dnsServers == original.dnsServers)
+        }
+    }
+
+    @Test func completedQueryRestoresEveryAddressFieldWithoutAutomaticQueries() async throws {
+        try await withStore { store, defaults in
+            try store.save([DomainEntry(domain: "example.com")])
+            let engine = ControlledQueryEngine()
+            let provider = ModelConfigurationProvider()
+            await provider.setSnapshot(DNSConfigurationSnapshot(
+                services: [NetworkServiceInfo(id: "service-1", name: "Wi-Fi", interfaceName: "en0")],
+                resolvers: [DNSResolver(id: "default", nameservers: ["192.0.2.53", "2001:db8::53"])]))
+            let model = AppModel(engine: engine, configurationProvider: provider, store: store)
+            await model.refreshConfiguration()
+            let id = try #require(model.rows.first?.id)
+            let addresses = [
+                AddressResult(ip: "8.8.8.8", family: "IPv4", interface: "en0",
+                              location: IPLocationResult(text: "United States · California · Mountain View", status: .available)),
+                AddressResult(ip: "2001:4860:4860::8888", family: "IPv6", interface: nil,
+                              routeError: "未找到 IPv6 路由", location: IPLocationResult(text: "归属地服务限流", status: .rateLimited)),
+                AddressResult(ip: "198.18.0.1", family: "IPv4", interface: "utun4",
+                              location: IPLocationResult(text: "保留地址", status: .notPublic))
+            ]
+            model.query(id)
+            try await eventually { await engine.calls.count == 1 }
+            await engine.succeed(0, elapsed: 1.234, addresses: addresses, warnings: ["IPv6 部分响应超时"])
+            try await eventually { model.rows[0].phase == .succeeded }
+            let saved = model.rows[0]
+            let freshEngine = ControlledQueryEngine()
+            let restored = AppModel(engine: freshEngine, configurationProvider: provider,
+                                    store: DomainStore(defaults: defaults))
+            #expect(restored.rows[0].id == id)
+            #expect(restored.rows[0].phase == .succeeded)
+            #expect(restored.rows[0].result == saved.result)
+            #expect(restored.rows[0].result?.addresses == addresses)
+            #expect(restored.rows[0].result?.addresses.map(\.browserLeaksURL) == addresses.map(\.browserLeaksURL))
+            #expect(restored.rows[0].queriedAt == saved.queriedAt)
+            #expect(restored.rows[0].dnsServers == ["192.0.2.53", "2001:db8::53"])
+            #expect(restored.rows[0].isStale == saved.isStale)
+            #expect(await freshEngine.calls.isEmpty)
+            await restored.refreshConfiguration()
+            #expect(!restored.rows[0].isStale)
+            #expect(await freshEngine.calls.isEmpty)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func firstConfigurationAfterRestartChecksSavedNetworkFingerprint(changed: Bool) async throws {
+        try await withStore { store, defaults in
+            try store.save([DomainEntry(domain: "example.com")])
+            let engine = ControlledQueryEngine()
+            let provider = ModelConfigurationProvider()
+            let model = AppModel(engine: engine, configurationProvider: provider, store: store)
+            await model.refreshConfiguration()
+            model.query(model.rows[0].id)
+            try await eventually { await engine.calls.count == 1 }
+            await engine.succeed(0)
+            try await eventually { model.rows[0].phase == .succeeded }
+            if changed { await provider.setServer("203.0.113.53") }
+            let freshEngine = ControlledQueryEngine()
+            let restored = AppModel(engine: freshEngine, configurationProvider: provider,
+                                    store: DomainStore(defaults: defaults))
+            await restored.refreshConfiguration()
+            #expect(restored.rows[0].isStale == changed)
+            #expect(restored.rows[0].dnsServers == ["192.0.2.53"])
+            #expect(await freshEngine.calls.isEmpty)
+            let restoredAgain = AppModel(engine: freshEngine, configurationProvider: provider,
+                                         store: DomainStore(defaults: defaults))
+            #expect(restoredAgain.rows[0].isStale == changed)
+        }
+    }
+
+    @Test func queryAllKeepsOldResultsForRunningQueuedFailedAndCancelledRows() async throws {
+        try await withStore { store, defaults in
+            try store.save((0..<3).map { DomainEntry(domain: "host\($0).example.com") })
+            let engine = ControlledQueryEngine()
+            let provider = ModelConfigurationProvider()
+            let model = AppModel(engine: engine, configurationProvider: provider, store: store, concurrency: 1)
+            await model.refreshConfiguration()
+            model.queryAll()
+            for index in 0..<3 {
+                try await eventually { await engine.calls.count == index + 1 }
+                await engine.succeed(index, elapsed: Double(index + 1))
+            }
+            try await eventually { !model.isQuerying }
+            let originals = model.rows
+            model.queryAll()
+            try await eventually { await engine.calls.count == 4 }
+            #expect(model.rows[0].phase == .running)
+            #expect(model.rows.dropFirst().allSatisfy { $0.phase == .queued })
+            #expect(model.rows.map(\.result) == originals.map(\.result))
+            #expect(model.rows.map(\.queriedAt) == originals.map(\.queriedAt))
+            await engine.succeed(3, elapsed: 11)
+            try await eventually { await engine.calls.count == 5 }
+            let midBatch = AppModel(engine: ControlledQueryEngine(), configurationProvider: provider,
+                                    store: DomainStore(defaults: defaults))
+            #expect(midBatch.rows.map { $0.result?.elapsed } == [11, 2, 3])
+            #expect(midBatch.rows.allSatisfy { $0.phase == .succeeded })
+            #expect(midBatch.rows[1].queriedAt == originals[1].queriedAt)
+            #expect(midBatch.rows[2].queriedAt == originals[2].queriedAt)
+            await engine.fail(4)
+            try await eventually { await engine.calls.count == 6 }
+            model.cancelAll()
+            #expect(model.rows[1].result == originals[1].result)
+            #expect(model.rows[2].result == originals[2].result)
+            let beforeLate = AppModel(engine: ControlledQueryEngine(), configurationProvider: provider,
+                                      store: DomainStore(defaults: defaults))
+            #expect(beforeLate.rows[1].phase == model.rows[1].phase)
+            #expect(beforeLate.rows[2].phase == .cancelled)
+            await engine.succeed(5, elapsed: 99)
+            model.query(model.rows[0].id)
+            try await eventually { await engine.calls.count == 7 }
+            await engine.succeed(6, elapsed: 12)
+            try await eventually { model.rows[0].phase == .succeeded }
+            let afterLate = AppModel(engine: ControlledQueryEngine(), configurationProvider: provider,
+                                     store: DomainStore(defaults: defaults))
+            #expect(afterLate.rows.map { $0.result?.elapsed } == [12, 2, 3])
+            #expect(afterLate.rows[1].phase == beforeLate.rows[1].phase)
+            #expect(afterLate.rows[2].phase == .cancelled)
+            #expect(afterLate.rows[1].queriedAt == originals[1].queriedAt)
+            #expect(afterLate.rows[2].queriedAt == originals[2].queriedAt)
+        }
+    }
+
+    @Test func unchangedDomainPreservesResultsButRenameAndDeletionRemoveThem() async throws {
+        try await withStore { store, defaults in
+            try store.save([DomainEntry(domain: "example.com"), DomainEntry(domain: "github.com")])
+            let engine = ControlledQueryEngine()
+            let provider = ModelConfigurationProvider()
+            let model = AppModel(engine: engine, configurationProvider: provider, store: store, concurrency: 1)
+            await model.refreshConfiguration()
+            model.queryAll()
+            try await eventually { await engine.calls.count == 1 }
+            await engine.succeed(0, elapsed: 1)
+            try await eventually { await engine.calls.count == 2 }
+            await engine.succeed(1, elapsed: 2)
+            try await eventually { !model.isQuerying }
+            let originals = model.rows
+            try model.saveDomain(" EXAMPLE.COM. ", id: originals[0].id)
+            #expect(model.rows[0].result == originals[0].result)
+            #expect(model.rows[0].queriedAt == originals[0].queriedAt)
+            let sameName = AppModel(engine: ControlledQueryEngine(), configurationProvider: provider,
+                                    store: DomainStore(defaults: defaults))
+            #expect(sameName.rows[0].result == originals[0].result)
+            try model.saveDomain("example.org", id: originals[0].id)
+            let renamed = AppModel(engine: ControlledQueryEngine(), configurationProvider: provider,
+                                   store: DomainStore(defaults: defaults))
+            #expect(renamed.rows[0].entry.domain == "example.org")
+            #expect(renamed.rows[0].phase == .idle)
+            #expect(renamed.rows[0].result == nil)
+            #expect(renamed.rows[0].queriedAt == nil)
+            #expect(renamed.rows[1].result == originals[1].result)
+            model.delete(originals[1].id)
+            try model.saveDomain("github.com")
+            let recreated = AppModel(engine: ControlledQueryEngine(), configurationProvider: provider,
+                                     store: DomainStore(defaults: defaults))
+            #expect(recreated.rows[1].id != originals[1].id)
+            #expect(recreated.rows[1].phase == .idle)
+            #expect(recreated.rows[1].result == nil)
+            #expect(recreated.rows[1].queriedAt == nil)
+            #expect(await engine.calls.count == 2)
         }
     }
 

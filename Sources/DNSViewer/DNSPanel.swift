@@ -36,6 +36,9 @@ struct DNSPanel: View {
                         if let error = model.editingError {
                             Text(error).font(.caption).foregroundStyle(.red).padding(10)
                         }
+                        if let error = model.queryStorageError {
+                            Text(error).font(.caption).foregroundStyle(.red).padding(10)
+                        }
                         ForEach(errors, id: \.text) { LocationNotice(location: $0).padding(.vertical, 6) }
                     }
                     .padding(.horizontal, 14).padding(.top, 2).padding(.bottom, 12)
@@ -260,18 +263,27 @@ private struct DomainResultRow: View {
 
     var body: some View {
         let groups = AddressPresentation.groups(row.result?.addresses ?? [])
+        let queryAge = row.queriedAt.map { QueryAge.label(for: $0, relativeTo: model.presentationDate) }
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 9) {
                 SiteIconView(domain: row.entry.domain)
-                Text(row.entry.domain).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                    .textSelection(.enabled).help(row.entry.domain)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(row.entry.domain).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                        .textSelection(.enabled).help(row.entry.domain)
+                    if let queryAge {
+                        HStack(spacing: 5) {
+                            Text(queryAge).accessibilityLabel("上次查询：\(queryAge)")
+                            if row.phase == .cancelled { Text("已取消") }
+                        }.font(.system(size: 10)).foregroundStyle(.secondary)
+                    }
+                }
                 Spacer(minLength: 2)
                 if row.phase.isBusy { ProgressView().controlSize(.mini) }
                 if row.isStale { Image(systemName: "clock.badge.exclamationmark").foregroundStyle(.orange).help("待刷新").accessibilityLabel("待刷新") }
                 if count > 0 {
-                    Button { showQueryDetails.toggle() } label: {
+                    Button { model.refreshPresentationDate(); showQueryDetails.toggle() } label: {
                         HStack(spacing: 4) {
-                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.teal).accessibilityHidden(true)
+                            Image(systemName: "network").foregroundStyle(.teal).accessibilityHidden(true)
                             Text("\(count) IP").monospacedDigit()
                         }.font(.system(size: 10, weight: .medium))
                             .padding(.horizontal, 7).padding(.vertical, 4)
@@ -308,7 +320,7 @@ private struct DomainResultRow: View {
                         if !visible.isEmpty { addressGroup(group, visible: visible) }
                     }
                     if count > 2 {
-                        Button { expanded.toggle() } label: {
+                        Button { model.refreshPresentationDate(); expanded.toggle() } label: {
                             Label(expanded ? "收起" : "展开其余 \(count - 2) 个地址", systemImage: expanded ? "chevron.up" : "chevron.down")
                                 .font(.system(size: 11, weight: .medium)).padding(.vertical, 2)
                         }.buttonStyle(.plain).foregroundStyle(.blue)
@@ -322,7 +334,6 @@ private struct DomainResultRow: View {
                     .fill(Color(nsColor: .controlBackgroundColor).opacity(reduceTransparency ? 1 : colorScheme == .dark ? 0.5 : 0.74))
             }
             .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(.primary.opacity(contrast == .increased ? 0.3 : 0.055), lineWidth: 0.5) }
-            .onChange(of: row.phase) { _, phase in if phase == .running || phase == .queued { expanded = false } }
     }
     private func addressGroup(_ group: AddressGroup, visible: [AddressResult]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -362,7 +373,7 @@ private struct DomainResultRow: View {
     private var isFailed: Bool { if case .failed = row.phase { return true }; return false }
     private var queryDetails: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let date = row.queriedAt { Text(date, format: .dateTime.hour().minute().second()) }
+            if let date = row.queriedAt { Text(date, format: .dateTime.year().month().day().hour().minute().second()) }
             if let result = row.result { Text(String(format: "查询总耗时 %.2f 秒", result.elapsed)) }
             Text("DNS 配置入口：\(row.dnsServers.isEmpty ? "未记录" : row.dnsServers.joined(separator: "、"))")
         }.font(.caption).textSelection(.enabled).padding(14).frame(maxWidth: 320)

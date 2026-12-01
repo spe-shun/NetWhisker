@@ -110,6 +110,7 @@ extension Notification.Name {
         guard let frame = PanelPlacement.frame(for: statusItem?.button) else { return }
         if panel == nil { createPanel(frame: frame) }
         updatePanel(frame: frame)
+        model.refreshPresentationDate()
         NSApp.activate()
         panel?.makeKeyAndOrderFront(nil)
         installDismissalMonitors()

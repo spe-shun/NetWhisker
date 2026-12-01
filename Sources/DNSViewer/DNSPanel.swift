@@ -113,10 +113,19 @@ struct DNSPanel: View {
             HStack(spacing: 12) {
                 NetworkEmblem(symbol: serviceSymbol)
                 VStack(alignment: .leading, spacing: 2) {
-                    NativeMenuButton(title: selectedService.map { "\($0.name) · \($0.interfaceName)" } ?? "选择网络服务",
-                                     systemImage: "chevron.down", accessibilityLabel: "网络服务", items: serviceItems)
-                        .frame(height: 24).frame(maxWidth: .infinity, alignment: .leading)
-                        .disabled(model.isWriting || model.configuration?.services.isEmpty != false)
+                    // Both menu controls share one row, rather than centering settings
+                    // against the combined service-name and DNS-address rows.
+                    HStack(alignment: .center, spacing: 12) {
+                        NativeMenuButton(title: selectedService.map { "\($0.name) · \($0.interfaceName)" } ?? "选择网络服务",
+                                         systemImage: "chevron.down", accessibilityLabel: "网络服务", items: serviceItems)
+                            .frame(height: 30).frame(maxWidth: .infinity, alignment: .leading)
+                            .disabled(model.isWriting || model.configuration?.services.isEmpty != false)
+                        NativeMenuButton(systemImage: "slider.horizontal.3", accessibilityLabel: "DNS 设置", items: dnsItems)
+                            .frame(width: 30, height: 30)
+                            .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
+                            .disabled(model.configuration == nil || model.selectedServiceID.isEmpty || model.isWriting)
+                            .help("修改所选服务的手动 DNS 地址")
+                    }
                     HStack(spacing: 6) {
                         Text("DNS").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
                         Text(model.currentDNSServers.isEmpty ? "未读取到地址" : model.currentDNSServers.joined(separator: "、"))
@@ -129,12 +138,6 @@ struct DNSPanel: View {
                             .popover(isPresented: $showResolvers) { resolverDetails }
                     }.padding(.leading, 2)
                 }
-                Spacer(minLength: 0)
-                NativeMenuButton(systemImage: "slider.horizontal.3", accessibilityLabel: "DNS 设置", items: dnsItems)
-                    .frame(width: 30, height: 30)
-                    .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
-                    .disabled(model.configuration == nil || model.selectedServiceID.isEmpty || model.isWriting)
-                    .help("修改所选服务的手动 DNS 地址")
             }
             if model.isWriting {
                 HStack { ProgressView().controlSize(.small); Text("正在保存并核对配置…") }.font(.caption)

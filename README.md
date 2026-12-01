@@ -125,6 +125,8 @@ HTTP 请求超时为 6 秒，资源总超时为 8 秒。限流会退避，不在
 
 本版不实现完整 DNS 转发链、CNAME 追踪、Clash 上游适配、代理规则或代理出口分析。
 
+2026-12-01 修正顶部网络选择箭头与 DNS 设置按钮的垂直错位：两个控件共用同一行和 30 点高度，DNS 地址保留在下一行。Release 双架构构建及本地签名校验通过。本轮原生界面检查工具持续报告 Mac 正在锁定，尚未完成修复后的实机截图与菜单交互复核。
+
 ## 参考
 
 - [SwiftUI Liquid Glass](https://developer.apple.com/documentation/TechnologyOverviews/adopting-liquid-glass)

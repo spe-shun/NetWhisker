@@ -24,6 +24,9 @@ public struct DomainRow: Identifiable, Sendable {
     public var queriedAt: Date?
     public var dnsServers: [String] = []
     public var isStale = false
+    public var siteIconData: Data?
+    public var isLoadingIcon = false
+    var siteIconGeneration = UUID()
     var resultConfigurationFingerprint: String?
     var generation = UUID()
     public init(entry: DomainEntry) { self.entry = entry }
@@ -44,6 +47,8 @@ public struct DomainRow: Identifiable, Sendable {
     @ObservationIgnored private let engine: any DomainQuerying
     @ObservationIgnored private let configurationProvider: any DNSConfigurationProviding
     @ObservationIgnored private let store: DomainStore
+    @ObservationIgnored private let iconLoader: (any SiteIconLoading)?
+    @ObservationIgnored private var iconTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var monitor: NetworkConfigurationMonitor?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var pending: [(id: UUID, token: UUID)] = []
@@ -54,9 +59,12 @@ public struct DomainRow: Identifiable, Sendable {
 
     public init(engine: any DomainQuerying = SystemDomainQueryEngine(),
                 configurationProvider: any DNSConfigurationProviding = DNSConfigurationController(),
-                store: DomainStore = DomainStore(), concurrency: Int = 3) {
+                store: DomainStore = DomainStore(), concurrency: Int = 3,
+                iconLoader: (any SiteIconLoading)? = nil) {
         self.engine = engine; self.configurationProvider = configurationProvider
         self.store = store; self.concurrency = max(1, concurrency)
+        self.iconLoader = iconLoader
+        let createsDefaultDomains = !store.hasSavedDomains
         do { rows = try store.load().map(DomainRow.init) }
         catch { editingError = error.localizedDescription; return }
         do {
@@ -72,6 +80,32 @@ public struct DomainRow: Identifiable, Sendable {
                 rows[index].resultConfigurationFingerprint = record.configurationFingerprint
             }
         } catch { queryStorageError = error.localizedDescription }
+        for row in rows { loadSiteIcon(row.id, operation: createsDefaultDomains ? .acquire : .cached) }
+    }
+    private enum IconOperation { case cached, acquire, refresh }
+    public func refreshSiteIcon(_ id: UUID) { loadSiteIcon(id, operation: .refresh) }
+    private func loadSiteIcon(_ id: UUID, operation: IconOperation) {
+        guard let iconLoader, let index = rows.firstIndex(where: { $0.id == id }) else { return }
+        iconTasks.removeValue(forKey: id)?.cancel()
+        let token = UUID()
+        let domain = rows[index].entry.domain
+        rows[index].siteIconGeneration = token
+        rows[index].isLoadingIcon = operation != .cached
+        iconTasks[id] = Task { [weak self] in
+            let data: Data?
+            do {
+                switch operation {
+                case .cached: data = await iconLoader.cachedIcon(for: domain)
+                case .acquire: data = try await iconLoader.icon(for: domain)
+                case .refresh: data = try await iconLoader.refreshIcon(for: domain)
+                }
+            } catch { data = nil }
+            guard !Task.isCancelled, let self,
+                  let index = self.rows.firstIndex(where: { $0.id == id && $0.entry.domain == domain && $0.siteIconGeneration == token }) else { return }
+            self.rows[index].siteIconData = data
+            self.rows[index].isLoadingIcon = false
+            self.iconTasks[id] = nil
+        }
     }
     public func refreshPresentationDate() { presentationDate = Date() }
     public var isQuerying: Bool { rows.contains { $0.phase.isBusy } }
@@ -173,16 +207,19 @@ public struct DomainRow: Identifiable, Sendable {
             cancel(entries[index].id)
             rows[index] = DomainRow(entry: entries[index])
             persistQueries()
+            loadSiteIcon(entries[index].id, operation: .acquire)
         } else {
             let entry = DomainEntry(domain: domain)
             entries.append(entry); try store.save(entries)
             rows.append(DomainRow(entry: entry))
+            loadSiteIcon(entry.id, operation: .acquire)
         }
         editingError = nil
     }
     public func delete(_ id: UUID) {
         do {
             try store.save(rows.filter { $0.id != id }.map(\.entry))
+            iconTasks.removeValue(forKey: id)?.cancel()
             cancel(id); rows.removeAll { $0.id == id }
             persistQueries()
         } catch { editingError = error.localizedDescription }

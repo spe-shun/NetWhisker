@@ -35,7 +35,7 @@ extension Notification.Name {
 /// Owns a screen-bounded native panel; result and error text only scroll inside it.
 /// Hiding the panel preserves its hosting view and any unfinished inline edit.
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let model = AppModel()
+    private let model = AppModel(iconLoader: SiteIconLoader.shared)
     private var statusItem: NSStatusItem?
     private var panel: StatusPanel?
     private var hostingView: NSHostingView<DNSPanel>?

@@ -28,35 +28,79 @@ struct SiteIconLoaderTests {
         #expect(await transport.maximum == 2)
         #expect(await transport.calls == 8)
     }
-    @Test func negativeCachePreventsRetriesForAnHourIncludingAcrossInstances() async throws {
+    @Test func cachedMissNeverStartsNetworkAndDoesNotConsumeFirstAcquisition() async throws {
+        let transport = IconFixtureTransport(mode: .image, image: try fixturePNG())
+        let loader = SiteIconLoader(transport: transport, cacheDirectory: nil)
+        #expect(await loader.cachedIcon(for: "example.com") == nil)
+        #expect(await loader.cachedIcon(for: "example.com") == nil)
+        #expect(await transport.calls == 0)
+        #expect(try await loader.icon(for: "example.com") != nil)
+        #expect(await transport.calls == 1)
+    }
+    @Test func failedAcquisitionStaysRecordedAcrossInstancesAndYears() async throws {
         let directory = testDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let clock = IconTestClock()
         let transport = IconFixtureTransport(mode: .missing)
         let loader = SiteIconLoader(transport: transport, cacheDirectory: directory, now: { clock.date })
         #expect(try await loader.icon(for: "example.com") == nil)
-        #expect(await transport.calls == 2)
+        let originalCalls = await transport.calls
+        #expect(originalCalls > 0 && originalCalls <= 8)
         #expect(try await loader.icon(for: "example.com") == nil)
+        clock.advance(10 * 365 * 86_400)
         let restored = SiteIconLoader(transport: transport, cacheDirectory: directory, now: { clock.date })
+        #expect(await restored.cachedIcon(for: "example.com") == nil)
         #expect(try await restored.icon(for: "example.com") == nil)
-        #expect(await transport.calls == 2)
-        clock.advance(3_601)
-        #expect(try await restored.icon(for: "example.com") == nil)
-        #expect(await transport.calls == 4)
+        #expect(await transport.calls == originalCalls)
     }
-    @Test func successfulDiskCacheExpiresAfterSevenDays() async throws {
+    @Test func successfulArtworkPersistsAcrossInstancesAndYears() async throws {
         let directory = testDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let clock = IconTestClock()
         let transport = IconFixtureTransport(mode: .image, image: try fixturePNG())
         let loader = SiteIconLoader(transport: transport, cacheDirectory: directory, now: { clock.date })
-        #expect(try await loader.icon(for: "example.com") != nil)
+        let original = try await loader.icon(for: "example.com")
+        #expect(original != nil)
+        clock.advance(10 * 365 * 86_400)
         let restored = SiteIconLoader(transport: transport, cacheDirectory: directory, now: { clock.date })
-        #expect(try await restored.icon(for: "example.com") != nil)
+        #expect(await restored.cachedIcon(for: "example.com") == original)
+        #expect(try await restored.icon(for: "example.com") == original)
         #expect(await transport.calls == 1)
-        clock.advance(7 * 86_400 + 1)
-        #expect(try await restored.icon(for: "example.com") != nil)
-        #expect(await transport.calls == 2)
+    }
+    @Test(arguments: [false, true])
+    func explicitRefreshReacquiresExistingSuccessOrFailure(previouslySucceeded: Bool) async throws {
+        let transport = IconFixtureTransport(mode: previouslySucceeded ? .image : .missing, image: try fixturePNG())
+        let loader = SiteIconLoader(transport: transport, cacheDirectory: nil)
+        _ = try await loader.icon(for: "example.com")
+        let initialCalls = await transport.calls
+        await transport.setMode(.image)
+        let updated = try await loader.refreshIcon(for: "example.com")
+        #expect(updated != nil)
+        #expect(await transport.calls == initialCalls + 1)
+        #expect(await loader.cachedIcon(for: "example.com") == updated)
+        #expect(try await loader.icon(for: "example.com") == updated)
+        #expect(await transport.calls == initialCalls + 1)
+    }
+    @Test(arguments: [false, true])
+    func migratesLegacyArtworkOrFailureWithoutNetwork(wasSuccessful: Bool) async throws {
+        let root = testDirectory()
+        let legacy = root.appendingPathComponent("legacy", isDirectory: true)
+        let current = root.appendingPathComponent("current", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let clock = IconTestClock()
+        let transport = IconFixtureTransport(mode: wasSuccessful ? .image : .missing, image: try fixturePNG())
+        let previous = SiteIconLoader(transport: transport, cacheDirectory: legacy, now: { clock.date })
+        let stored = try await previous.icon(for: "example.com")
+        let initialCalls = await transport.calls
+        clock.advance(10 * 365 * 86_400)
+        let migrated = SiteIconLoader(transport: transport, cacheDirectory: current, legacyCacheDirectory: legacy, now: { clock.date })
+        #expect(await migrated.cachedIcon(for: "example.com") == stored)
+        #expect(await transport.calls == initialCalls)
+        #expect(!(try FileManager.default.contentsOfDirectory(at: current, includingPropertiesForKeys: nil)).isEmpty)
+        try FileManager.default.removeItem(at: legacy)
+        let reopened = SiteIconLoader(transport: transport, cacheDirectory: current, now: { clock.date })
+        #expect(try await reopened.icon(for: "example.com") == stored)
+        #expect(await transport.calls == initialCalls)
     }
     @Test func diskCacheCannotBypassThumbnailSizeLimit() async throws {
         let directory = testDirectory()
@@ -80,7 +124,7 @@ struct SiteIconLoaderTests {
         let urls = SiteIconLoader.iconURLs(in: #"<LINK REL='shortcut icon' HREF='/images/icon.png?x=1&amp;y=2'><link href='apple.png' rel='apple-touch-icon'>"#, baseURL: URL(string: "https://www.example.com/home/")!)
         #expect(urls.map(\.absoluteString) == ["https://www.example.com/images/icon.png?x=1&y=2", "https://www.example.com/home/apple.png"])
     }
-    @Test func maliciousOrUnsupportedIconReferencesAreRejected() {
+    @Test func maliciousIconReferencesAreRejectedWhileSVGRemainsDiscoverable() {
         let html = #"""
         <link rel="icon" href="file:///etc/passwd">
         <link rel="icon" href="data:image/png;base64,abcd">
@@ -91,10 +135,10 @@ struct SiteIconLoaderTests {
         <link rel="icon" href="https://router.local/icon.png">
         <link rel="icon" href="http://cdn.example.net/icon.png">
         <link rel="icon" href="https://cdn.example.net:444/icon.png">
-        <link rel="icon" type="image/svg+xml" href="/vector.svg">
         <link rel="stylesheet" href="/style.css">
         """#
         #expect(SiteIconLoader.iconURLs(in: html, baseURL: URL(string: "https://example.com")!).isEmpty)
+        #expect(SiteIconLoader.iconURLs(in: #"<link rel="icon" type="image/svg+xml" href="/vector.svg">"#, baseURL: URL(string: "https://example.com")!).first?.path == "/vector.svg")
     }
     @Test func allowsHTTPSCDNIconRedirectButKeepsHomepageRedirectSameSite() async throws {
         let valid = IconFixtureTransport(mode: .image, image: try fixturePNG(), finalURL: URL(string: "https://example.com/favicon.ico"))
@@ -115,9 +159,11 @@ struct SiteIconLoaderTests {
         let transport = IconFixtureTransport(mode: .oversize)
         let loader = SiteIconLoader(transport: transport, cacheDirectory: nil)
         #expect(try await loader.icon(for: "example.com") == nil)
-        #expect(await transport.maximumBytes == [512 * 1_024, 256 * 1_024])
+        #expect(await transport.maximumBytes.allSatisfy { $0 > 0 && $0 <= 512 * 1_024 })
+        let count = await transport.calls
+        #expect(count > 0 && count <= 8)
         _ = try await loader.icon(for: "example.com")
-        #expect(await transport.calls == 2)
+        #expect(await transport.calls == count)
     }
     @Test func requestTimeoutCancelsTransportAndNegativelyCachesFailure() async throws {
         let transport = IconFixtureTransport(mode: .image, image: try fixturePNG(), delay: .seconds(10))
@@ -125,9 +171,11 @@ struct SiteIconLoaderTests {
         let start = ContinuousClock.now
         #expect(try await loader.icon(for: "example.com") == nil)
         #expect(start.duration(to: .now) < .seconds(1))
-        #expect(await transport.cancellations == 2)
+        let count = await transport.calls
+        #expect(count > 0 && count <= 8)
+        #expect(await transport.cancellations == count)
         _ = try await loader.icon(for: "example.com")
-        #expect(await transport.calls == 2)
+        #expect(await transport.calls == count)
     }
     @Test func cancellingOneWaiterDoesNotCancelOtherWaiter() async throws {
         let transport = IconFixtureTransport(mode: .image, image: try fixturePNG(), delay: .milliseconds(60))
@@ -141,16 +189,69 @@ struct SiteIconLoaderTests {
         #expect(await transport.calls == 1)
         #expect(await transport.cancellations == 0)
     }
-    @Test func cancellingLastWaiterCancelsNetworkAndAllowsFreshRequest() async throws {
+    @Test func cancellingLastWaiterRecordsAttemptUntilExplicitRefresh() async throws {
         let transport = IconFixtureTransport(mode: .image, image: try fixturePNG(), delay: .milliseconds(50))
         let loader = SiteIconLoader(transport: transport, cacheDirectory: nil)
         let first = Task { try await loader.icon(for: "example.com") }
         for _ in 0..<100 { if await transport.calls > 0 { break }; try await Task.sleep(for: .milliseconds(1)) }
         first.cancel()
         _ = try? await first.value
-        #expect(try await loader.icon(for: "example.com") != nil)
+        #expect(try await loader.icon(for: "example.com") == nil)
+        #expect(await transport.calls == 1)
+        #expect(try await loader.refreshIcon(for: "example.com") != nil)
         #expect(await transport.calls == 2)
         #expect(await transport.cancellations == 1)
+    }
+    @Test func discoversRankedHeadIconUsingBaseHref() async throws {
+        let transport = IconRoutingTransport(responses: [
+            "https://example.com/": .init(status: 200, data: Data(#"<head><base href='/assets/'><link rel='icon' sizes='16x16' href='small.png'><link rel='icon' sizes='64x64' href='sharp.png'></head>"#.utf8)),
+            "https://example.com/assets/sharp.png": .init(status: 200, data: try fixturePNG())
+        ])
+        let loader = SiteIconLoader(transport: transport, cacheDirectory: nil)
+        #expect(try await loader.icon(for: "example.com") != nil)
+        let urls = await transport.urls.map(\.absoluteString)
+        #expect(urls.contains("https://example.com/assets/sharp.png"))
+        #expect(!urls.contains("https://example.com/assets/small.png"))
+        #expect(urls.count <= 8)
+    }
+    @Test func manifestIconUsesTheManifestResponseFinalURLAsBase() async throws {
+        let transport = IconRoutingTransport(responses: [
+            "https://example.com/": .init(status: 200, data: Data(#"<head><link rel='manifest' href='/app.webmanifest'></head>"#.utf8)),
+            "https://example.com/app.webmanifest": .init(status: 200,
+                data: Data(#"{"icons":[{"src":"icons/mark.png","sizes":"64x64","type":"image/png","purpose":"any"}]}"#.utf8),
+                finalURL: URL(string: "https://cdn.example.net/application/site.webmanifest")),
+            "https://cdn.example.net/application/icons/mark.png": .init(status: 200, data: try fixturePNG())
+        ])
+        let loader = SiteIconLoader(transport: transport, cacheDirectory: nil)
+        #expect(try await loader.icon(for: "example.com") != nil)
+        let urls = await transport.urls.map(\.absoluteString)
+        #expect(urls.contains("https://cdn.example.net/application/icons/mark.png"))
+        #expect(!urls.contains("https://example.com/icons/mark.png"))
+        #expect(urls.count <= 8)
+    }
+    @Test func discoveredSafeSVGBecomesAStoredPNG() async throws {
+        let transport = IconRoutingTransport(responses: [
+            "https://example.com/": .init(status: 200, data: Data(#"<head><link rel='icon' type='image/svg+xml' sizes='any' href='/logo.svg'></head>"#.utf8)),
+            "https://example.com/logo.svg": .init(status: 200, data: Data(##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><rect x="4" y="4" width="56" height="56" rx="8" fill="#3366cc"/></svg>"##.utf8))
+        ])
+        let loader = SiteIconLoader(transport: transport, cacheDirectory: nil)
+        let png = try #require(try await loader.icon(for: "example.com"))
+        let source = try #require(CGImageSourceCreateWithData(png as CFData, nil))
+        #expect(CGImageSourceGetType(source) as String? == UTType.png.identifier)
+        #expect(await loader.cachedIcon(for: "example.com") == png)
+    }
+    @Test func discoveryFailuresRespectOverallHTTPBudget() async throws {
+        let links = (0..<20).map { "<link rel='icon' sizes='64x64' href='/candidate\($0).png'>" }.joined()
+        let transport = IconRoutingTransport(responses: [
+            "https://example.com/": .init(status: 200, data: Data(("<head>" + links + "<link rel='manifest' href='/app.webmanifest'></head>").utf8)),
+            "https://example.com/app.webmanifest": .init(status: 200, data: Data(#"{"icons":[{"src":"/other.png","sizes":"64x64"}]}"#.utf8))
+        ])
+        let loader = SiteIconLoader(transport: transport, cacheDirectory: nil)
+        #expect(try await loader.icon(for: "example.com") == nil)
+        let count = await transport.urls.count
+        #expect(count > 0 && count <= 8)
+        #expect(try await loader.icon(for: "example.com") == nil)
+        #expect(await transport.urls.count == count)
     }
     @Test func invalidDomainsNeverRequestNetwork() async throws {
         let transport = IconFixtureTransport(mode: .missing)
@@ -210,7 +311,7 @@ struct SiteIconLoaderTests {
 
 private actor IconFixtureTransport: SiteIconTransport {
     enum Mode: Sendable { case image, missing, html, oversize }
-    let mode: Mode
+    private var mode: Mode
     let image: Data
     let delay: Duration
     let finalURL: URL?
@@ -223,6 +324,7 @@ private actor IconFixtureTransport: SiteIconTransport {
     init(mode: Mode, image: Data = Data(), delay: Duration = .zero, finalURL: URL? = nil) {
         self.mode = mode; self.image = image; self.delay = delay; self.finalURL = finalURL
     }
+    func setMode(_ mode: Mode) { self.mode = mode }
     func fetch(_ url: URL, maximumBytes: Int, allowsCDNRedirects: Bool) async throws -> SiteIconHTTPResponse {
         calls += 1; urls.append(url); self.maximumBytes.append(maximumBytes)
         active += 1; maximum = max(maximum, active)
@@ -235,7 +337,8 @@ private actor IconFixtureTransport: SiteIconTransport {
         case .html:
             if url.path == "/favicon.ico" { return .init(status: 404, data: Data()) }
             if url.path == "/" { return .init(status: 200, data: Data(#"<link rel="icon" href="https://cdn.example.net/brand.png">"#.utf8), finalURL: finalURL) }
-            return .init(status: 200, data: image)
+            if url.host == "cdn.example.net", url.path == "/brand.png" { return .init(status: 200, data: image) }
+            return .init(status: 404, data: Data())
         }
     }
 }
@@ -244,4 +347,14 @@ private final class IconTestClock: @unchecked Sendable {
     private var value = Date(timeIntervalSince1970: 1_800_000_000)
     var date: Date { lock.withLock { value } }
     func advance(_ seconds: TimeInterval) { lock.withLock { value.addTimeInterval(seconds) } }
+}
+
+private actor IconRoutingTransport: SiteIconTransport {
+    let responses: [String: SiteIconHTTPResponse]
+    private(set) var urls: [URL] = []
+    init(responses: [String: SiteIconHTTPResponse]) { self.responses = responses }
+    func fetch(_ url: URL, maximumBytes: Int, allowsCDNRedirects: Bool) async throws -> SiteIconHTTPResponse {
+        urls.append(url)
+        return responses[url.absoluteString] ?? .init(status: 404, data: Data())
+    }
 }

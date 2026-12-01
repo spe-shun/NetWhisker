@@ -76,6 +76,9 @@ struct DNSPanel: View {
                 self.draft?.value = $0
                 self.draft?.error = nil
             }), focus: $editorFocused, originalDomain: draft.originalDomain, error: draft.error,
+            iconData: model.rows.first(where: { $0.id == draft.entryID })?.siteIconData,
+            isLoadingIcon: model.rows.first(where: { $0.id == draft.entryID })?.isLoadingIcon ?? false,
+            refreshIcon: { if let id = draft.entryID { model.refreshSiteIcon(id) } },
             confirmDeletion: draft.confirmDeletion, save: saveEditing, cancel: cancelEditing,
             requestDelete: { setDeleteConfirmation(true) },
             cancelDelete: { setDeleteConfirmation(false) }, delete: deleteEditing)
@@ -266,7 +269,7 @@ private struct DomainResultRow: View {
         let queryAge = row.queriedAt.map { QueryAge.label(for: $0, relativeTo: model.presentationDate) }
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 9) {
-                SiteIconView(domain: row.entry.domain)
+                SiteIconView(domain: row.entry.domain, png: row.siteIconData)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(row.entry.domain).font(.system(size: 12, weight: .semibold)).lineLimit(1)
                         .textSelection(.enabled).help(row.entry.domain)
@@ -423,6 +426,9 @@ private struct InlineDomainEditor: View {
     var focus: FocusState<Bool>.Binding
     let originalDomain: String?
     let error: String?
+    let iconData: Data?
+    let isLoadingIcon: Bool
+    let refreshIcon: () -> Void
     let confirmDeletion: Bool
     let save: () -> Void
     let cancel: () -> Void
@@ -433,7 +439,7 @@ private struct InlineDomainEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 9) {
-                SiteIconView(domain: originalDomain)
+                SiteIconView(domain: originalDomain, png: iconData)
                 TextField("域名", text: $value, prompt: Text("example.com"))
                     .textFieldStyle(.plain).font(.system(size: 12))
                     .padding(.horizontal, 8).frame(height: 30)
@@ -468,6 +474,9 @@ private struct InlineDomainEditor: View {
                             .buttonStyle(.plain).foregroundStyle(.red)
                             .accessibilityIdentifier("domainEditorDelete")
                         Spacer(minLength: 0)
+                        if isLoadingIcon { ProgressView().controlSize(.mini) }
+                        Button("重新获取图标", systemImage: "arrow.clockwise", action: refreshIcon)
+                            .buttonStyle(.plain).disabled(isLoadingIcon)
                     }
                 }.font(.system(size: 11)).controlSize(.small)
             }

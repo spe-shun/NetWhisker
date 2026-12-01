@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 
 public protocol SiteIconLoading: Sendable {
     func icon(for domain: String) async throws -> Data?
+    func cachedIcon(for domain: String) async -> Data?
+    func refreshIcon(for domain: String) async throws -> Data?
 }
 public struct SiteIconHTTPResponse: Sendable {
     public let status: Int
@@ -16,12 +18,24 @@ public struct SiteIconHTTPResponse: Sendable {
 }
 public protocol SiteIconTransport: Sendable {
     func fetch(_ url: URL, maximumBytes: Int, allowsCDNRedirects: Bool) async throws -> SiteIconHTTPResponse
+    func fetchHTML(_ url: URL, maximumBytes: Int, allowsCDNRedirects: Bool) async throws -> SiteIconHTTPResponse
+}
+public extension SiteIconTransport {
+    func fetchHTML(_ url: URL, maximumBytes: Int, allowsCDNRedirects: Bool) async throws -> SiteIconHTTPResponse {
+        try await fetch(url, maximumBytes: maximumBytes, allowsCDNRedirects: allowsCDNRedirects)
+    }
 }
 
 /// No shared cookies, saved credentials, URL cache or authentication prompts.
 public struct URLSessionSiteIconTransport: SiteIconTransport {
     public init() {}
     public func fetch(_ url: URL, maximumBytes: Int, allowsCDNRedirects: Bool) async throws -> SiteIconHTTPResponse {
+        try await fetch(url, maximumBytes: maximumBytes, allowsCDNRedirects: allowsCDNRedirects, permitsPrefix: false)
+    }
+    public func fetchHTML(_ url: URL, maximumBytes: Int, allowsCDNRedirects: Bool) async throws -> SiteIconHTTPResponse {
+        try await fetch(url, maximumBytes: maximumBytes, allowsCDNRedirects: allowsCDNRedirects, permitsPrefix: true)
+    }
+    private func fetch(_ url: URL, maximumBytes: Int, allowsCDNRedirects: Bool, permitsPrefix: Bool) async throws -> SiteIconHTTPResponse {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
@@ -35,14 +49,17 @@ public struct URLSessionSiteIconTransport: SiteIconTransport {
         request.httpShouldHandleCookies = false
         let (bytes, response) = try await session.bytes(for: request)
         guard let response = response as? HTTPURLResponse else { throw SiteIconFailure.invalidResponse }
-        guard response.expectedContentLength <= maximumBytes else { throw SiteIconFailure.tooLarge }
+        guard permitsPrefix || response.expectedContentLength <= maximumBytes else { throw SiteIconFailure.tooLarge }
         guard (200..<300).contains(response.statusCode) else {
             return SiteIconHTTPResponse(status: response.statusCode, data: Data(), finalURL: response.url)
         }
         var data = Data()
         data.reserveCapacity(min(maximumBytes, 16_384))
         for try await byte in bytes {
-            guard data.count < maximumBytes else { throw SiteIconFailure.tooLarge }
+            if data.count == maximumBytes {
+                if permitsPrefix { break }
+                throw SiteIconFailure.tooLarge
+            }
             data.append(byte)
         }
         return SiteIconHTTPResponse(status: response.statusCode, data: data, finalURL: response.url)
@@ -72,7 +89,7 @@ private final class SiteIconRequestDelegate: NSObject, URLSessionTaskDelegate, @
     }
 }
 
-private enum SiteIconURLPolicy {
+enum SiteIconURLPolicy {
     static func safeURL(_ url: URL, relativeTo origin: URL, allowDeclaredCDN: Bool) -> URL? {
         guard var components = URLComponents(url: url.absoluteURL, resolvingAgainstBaseURL: true),
               let scheme = components.scheme?.lowercased(), ["http", "https"].contains(scheme),
@@ -97,8 +114,10 @@ private enum SiteIconURLPolicy {
 
 /// Separate from manual DNS/IP-location queries. At most two domain lookups run concurrently.
 public actor SiteIconLoader: SiteIconLoading {
-    public static let shared = SiteIconLoader()
-    public static let defaultCacheDirectory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+    public static let shared = SiteIconLoader(legacyCacheDirectory: legacyCacheDirectory)
+    public static let defaultCacheDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+        .appendingPathComponent("com.speshun.dns-viewer/site-icons", isDirectory: true)
+    public static let legacyCacheDirectory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
         .appendingPathComponent("com.speshun.dns-viewer/site-icons", isDirectory: true)
     private struct CacheEntry: Codable { let domain: String; let date: Date; let png: Data? }
     private struct Flight {
@@ -108,20 +127,36 @@ public actor SiteIconLoader: SiteIconLoading {
     }
     private let transport: any SiteIconTransport
     private let cacheDirectory: URL?
+    private let legacyCacheDirectory: URL?
     private let now: @Sendable () -> Date
     private let requestTimeout: Duration
+    private let acquisitionTimeout: Duration
     private var memory: [String: CacheEntry] = [:]
     private var flights: [String: Flight] = [:]
     private var pending: [String] = []
     private var running = Set<UUID>()
 
-    public init(transport: any SiteIconTransport = URLSessionSiteIconTransport(), cacheDirectory: URL? = SiteIconLoader.defaultCacheDirectory, requestTimeout: Duration = .seconds(5), now: @escaping @Sendable () -> Date = Date.init) {
-        self.transport = transport; self.cacheDirectory = cacheDirectory; self.requestTimeout = requestTimeout; self.now = now
+    public init(transport: any SiteIconTransport = URLSessionSiteIconTransport(), cacheDirectory: URL? = SiteIconLoader.defaultCacheDirectory, legacyCacheDirectory: URL? = nil, requestTimeout: Duration = .seconds(5), acquisitionTimeout: Duration = .seconds(20), now: @escaping @Sendable () -> Date = Date.init) {
+        self.transport = transport; self.cacheDirectory = cacheDirectory; self.legacyCacheDirectory = legacyCacheDirectory
+        self.requestTimeout = requestTimeout; self.acquisitionTimeout = acquisitionTimeout; self.now = now
+    }
+    /// This path is used at launch and never starts an HTTP request, including cache misses.
+    public func cachedIcon(for domain: String) async -> Data? {
+        guard let domain = try? DomainValidation.normalize(domain) else { return nil }
+        return cache(domain)?.png
+    }
+    public func refreshIcon(for domain: String) async throws -> Data? {
+        try Task.checkCancellation()
+        guard let domain = try? DomainValidation.normalize(domain) else { return nil }
+        return try await request(domain, useCache: false)
     }
     public func icon(for domain: String) async throws -> Data? {
         try Task.checkCancellation()
         guard let domain = try? DomainValidation.normalize(domain) else { return nil }
-        if let cached = cache(domain) { return cached.png }
+        return try await request(domain, useCache: true)
+    }
+    private func request(_ domain: String, useCache: Bool) async throws -> Data? {
+        if useCache, flights[domain] == nil, let cached = cache(domain) { return cached.png }
         let waiterID = UUID()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -129,6 +164,9 @@ public actor SiteIconLoader: SiteIconLoading {
                 if var flight = flights[domain] {
                     flight.waiters[waiterID] = continuation; flights[domain] = flight
                 } else {
+                    // Mark the attempt durably before networking. Opening the app later
+                    // must not retry an interrupted acquisition.
+                    save(CacheEntry(domain: domain, date: now(), png: nil))
                     flights[domain] = Flight(id: UUID(), waiters: [waiterID: continuation], task: nil)
                     pending.append(domain)
                 }
@@ -152,23 +190,67 @@ public actor SiteIconLoader: SiteIconLoading {
         }
     }
     private func load(_ domain: String) async throws -> Data? {
+        do {
+            return try await withThrowingTaskGroup(of: Data?.self) { group in
+                group.addTask { try await self.discover(domain) }
+                group.addTask { try await Task.sleep(for: self.acquisitionTimeout); throw SiteIconFailure.timedOut }
+                defer { group.cancelAll() }
+                return try await group.next()!
+            }
+        } catch {
+            try Task.checkCancellation()
+            return nil
+        }
+    }
+    private func discover(_ domain: String) async throws -> Data? {
         let homepage = URL(string: "https://\(domain)/")!
         let direct = homepage.appendingPathComponent("favicon.ico")
-        if let response = try await fetch(direct, maximumBytes: 512 * 1_024), let png = Self.thumbnail(response.data) { return png }
-        guard let response = try await fetch(homepage, maximumBytes: 256 * 1_024, allowsCDNRedirects: false),
-              let html = String(data: response.data, encoding: .utf8) else { return nil }
-        let base = response.finalURL ?? homepage
-        for candidate in Self.iconURLs(in: html, baseURL: base).filter({ $0 != direct }).prefix(2) {
-            try Task.checkCancellation()
-            if let image = try await fetch(candidate, maximumBytes: 512 * 1_024), let png = Self.thumbnail(image.data) { return png }
+        var requests = 1
+        var tried: Set<URL> = [direct, homepage]
+        if let response = try await fetch(direct, maximumBytes: 512 * 1_024),
+           let png = await SiteIconRasterizer.png(from: response.data) { return png }
+        requests += 1
+        let response = try await fetch(homepage, maximumBytes: 512 * 1_024, allowsCDNRedirects: false, permitsPrefix: true)
+        let base = response?.finalURL ?? homepage
+        let html = response.flatMap { String(data: $0.data, encoding: .utf8) ?? String(data: $0.data, encoding: .isoLatin1) } ?? ""
+        let discovery = SiteIconDiscovery.html(html, baseURL: base)
+        for candidate in discovery.icons.filter({ !tried.contains($0.url) }).prefix(3) {
+            requests += 1; tried.insert(candidate.url)
+            if let image = try await fetch(candidate.url, maximumBytes: 512 * 1_024),
+               let png = await SiteIconRasterizer.png(from: image.data) { return png }
+        }
+        if let manifest = discovery.manifests.first, !tried.contains(manifest), requests < 7 {
+            requests += 1; tried.insert(manifest)
+            if let response = try await fetch(manifest, maximumBytes: 128 * 1_024) {
+                for candidate in SiteIconDiscovery.manifest(response.data, baseURL: response.finalURL ?? manifest).prefix(2)
+                where requests < 8 && !tried.contains(candidate.url) {
+                    requests += 1; tried.insert(candidate.url)
+                    if let image = try await fetch(candidate.url, maximumBytes: 512 * 1_024),
+                       let png = await SiteIconRasterizer.png(from: image.data) { return png }
+                }
+            }
+        }
+        var fallback = ["apple-touch-icon.png", "favicon.png", "favicon.svg"].map { homepage.appendingPathComponent($0) }
+        if domain.hasPrefix("www.") {
+            fallback.append(URL(string: "https://\(domain.dropFirst(4))/favicon.ico")!)
+        } else if domain.split(separator: ".").count == 2 {
+            fallback.append(URL(string: "https://www.\(domain)/favicon.ico")!)
+        }
+        for url in fallback where requests < 8 && !tried.contains(url) {
+            requests += 1; tried.insert(url)
+            if let image = try await fetch(url, maximumBytes: 512 * 1_024),
+               let png = await SiteIconRasterizer.png(from: image.data) { return png }
         }
         return nil
     }
-    private func fetch(_ url: URL, maximumBytes: Int, allowsCDNRedirects: Bool = true) async throws -> SiteIconHTTPResponse? {
+    private func fetch(_ url: URL, maximumBytes: Int, allowsCDNRedirects: Bool = true, permitsPrefix: Bool = false) async throws -> SiteIconHTTPResponse? {
         try Task.checkCancellation()
         do {
             let response = try await withThrowingTaskGroup(of: SiteIconHTTPResponse.self) { group in
-                group.addTask { try await self.transport.fetch(url, maximumBytes: maximumBytes, allowsCDNRedirects: allowsCDNRedirects) }
+                group.addTask {
+                    if permitsPrefix { return try await self.transport.fetchHTML(url, maximumBytes: maximumBytes, allowsCDNRedirects: allowsCDNRedirects) }
+                    return try await self.transport.fetch(url, maximumBytes: maximumBytes, allowsCDNRedirects: allowsCDNRedirects)
+                }
                 group.addTask { try await Task.sleep(for: self.requestTimeout); throw SiteIconFailure.timedOut }
                 defer { group.cancelAll() }
                 return try await group.next()!
@@ -188,12 +270,7 @@ public actor SiteIconLoader: SiteIconLoading {
         guard let flight = flights[domain], flight.id == id else { return }
         flights[domain] = nil
         if case .success(let png) = result {
-            let entry = CacheEntry(domain: domain, date: now(), png: png)
-            memory[domain] = entry
-            if let file = cacheURL(domain), let data = try? JSONEncoder().encode(entry) {
-                try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try? data.write(to: file, options: .atomic)
-            }
+            save(CacheEntry(domain: domain, date: now(), png: png))
         }
         for waiter in flight.waiters.values { waiter.resume(with: result) }
     }
@@ -207,17 +284,33 @@ public actor SiteIconLoader: SiteIconLoading {
         } else { flights[domain] = flight }
     }
     private func cache(_ domain: String) -> CacheEntry? {
-        var entry = memory[domain]
-        if entry == nil, let file = cacheURL(domain),
-           let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 128 * 1_024,
-           let data = try? Data(contentsOf: file), let stored = try? JSONDecoder().decode(CacheEntry.self, from: data), stored.domain == domain {
-            entry = stored
+        if let entry = memory[domain] { return entry }
+        if let file = cacheURL(domain), let entry = readEntry(domain, from: file) {
+            memory[domain] = entry
+            return entry
         }
-        guard let entry, now() >= entry.date,
-              now().timeIntervalSince(entry.date) < (entry.png == nil ? 3_600 : 7 * 86_400) else { memory[domain] = nil; return nil }
-        if let png = entry.png, !Self.isCachedThumbnail(png) { memory[domain] = nil; return nil }
-        memory[domain] = entry
-        return entry
+        // Migrate old on-disk artwork without fetching any website on upgrade.
+        if let directory = legacyCacheDirectory, let file = cacheURL(domain, directory: directory),
+           let entry = readEntry(domain, from: file) {
+            save(entry)
+            return entry
+        }
+        return nil
+    }
+    private func readEntry(_ domain: String, from file: URL) -> CacheEntry? {
+        if let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 128 * 1_024,
+           let data = try? Data(contentsOf: file), let entry = try? JSONDecoder().decode(CacheEntry.self, from: data), entry.domain == domain,
+           entry.png.map(Self.isCachedThumbnail) ?? true {
+            return entry
+        }
+        return nil
+    }
+    private func save(_ entry: CacheEntry) {
+        memory[entry.domain] = entry
+        if let file = cacheURL(entry.domain), let data = try? JSONEncoder().encode(entry) {
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: file, options: .atomic)
+        }
     }
     private static func isCachedThumbnail(_ data: Data) -> Bool {
         guard data.count <= 64 * 1_024,
@@ -228,34 +321,13 @@ public actor SiteIconLoader: SiteIconLoading {
               let height = properties[kCGImagePropertyPixelHeight] as? Int else { return false }
         return (1...64).contains(width) && (1...64).contains(height)
     }
-    private func cacheURL(_ domain: String) -> URL? {
+    private func cacheURL(_ domain: String, directory: URL? = nil) -> URL? {
         let name = SHA256.hash(data: Data(domain.utf8)).map { String(format: "%02x", $0) }.joined()
-        return cacheDirectory?.appendingPathComponent(name + ".json")
+        return (directory ?? cacheDirectory)?.appendingPathComponent(name + ".json")
     }
 
     static func iconURLs(in html: String, baseURL: URL) -> [URL] {
-        guard let links = try? NSRegularExpression(pattern: "<link\\b[^>]{0,4096}>", options: .caseInsensitive),
-              let attributes = try? NSRegularExpression(pattern: #"([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#, options: .caseInsensitive) else { return [] }
-        let text = html as NSString
-        var found: [URL] = []
-        for match in links.matches(in: html, range: NSRange(location: 0, length: text.length)) {
-            let tag = text.substring(with: match.range) as NSString
-            var values: [String: String] = [:]
-            for attribute in attributes.matches(in: tag as String, range: NSRange(location: 0, length: tag.length)) {
-                let key = tag.substring(with: attribute.range(at: 1)).lowercased()
-                for index in 2...4 where attribute.range(at: index).location != NSNotFound {
-                    values[key] = tag.substring(with: attribute.range(at: index)); break
-                }
-            }
-            let relationships = (values["rel"] ?? "").lowercased().split(whereSeparator: \.isWhitespace)
-            guard relationships.contains(where: { ["icon", "apple-touch-icon", "apple-touch-icon-precomposed"].contains(String($0)) }),
-                  values["type"]?.lowercased() != "image/svg+xml", let href = values["href"], href.count <= 2_048,
-                  let raw = URL(string: href.replacingOccurrences(of: "&amp;", with: "&"), relativeTo: baseURL),
-                  let url = SiteIconURLPolicy.safeURL(raw, relativeTo: baseURL, allowDeclaredCDN: true), !found.contains(url) else { continue }
-            found.append(url)
-            if found.count == 4 { break }
-        }
-        return found
+        SiteIconDiscovery.html(html, baseURL: baseURL).icons.map(\.url)
     }
     static func thumbnailIndex(in source: CGImageSource) -> Int? {
         let count = CGImageSourceGetCount(source)

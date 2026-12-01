@@ -64,6 +64,7 @@ public enum DomainStoreError: LocalizedError {
     public init(defaults: UserDefaults = .standard, key: String = "domains.v1") {
         self.defaults = defaults; self.key = key
     }
+    public var hasSavedDomains: Bool { defaults.object(forKey: key) != nil }
     public func load() throws -> [DomainEntry] {
         guard let stored = defaults.object(forKey: key) else {
             let entries = Self.defaultDomains.map { DomainEntry(domain: $0) }

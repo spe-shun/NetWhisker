@@ -36,10 +36,12 @@ extension Notification.Name {
 /// Hiding the panel preserves its hosting view and any unfinished inline edit.
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = AppModel(iconLoader: SiteIconLoader.shared)
+    private let loginItemSettings = LoginItemSettings()
     private var statusItem: NSStatusItem?
     private var panel: StatusPanel?
     private var hostingView: NSHostingView<DNSPanel>?
     private var inspectionController: NSWindowController?
+    private var settingsController: NSWindowController?
     private var localEventMonitor: Any?
     private var globalEventMonitor: Any?
     private var trackingMenus = 0
@@ -65,6 +67,11 @@ extension Notification.Name {
         // Preview the actual status image and open the real panel through its normal action.
         // This launcher never starts a domain query or changes DNS configuration.
         if ProcessInfo.processInfo.arguments.contains("--inspect-menu") {
+            Task {
+                let status = await SystemLoginItemService().status()
+                print("DNS_VIEWER_LOGIN_ITEM_QA status=\(status)")
+                fflush(stdout)
+            }
             let launcher = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 220, height: 90),
                                     styleMask: [.titled, .closable], backing: .buffered, defer: false)
             launcher.title = "菜单栏检查"
@@ -87,6 +94,9 @@ extension Notification.Name {
         let menu = NSMenu()
         let appItem = NSMenuItem()
         let appMenu = NSMenu(title: "DNS Viewer")
+        let settingsItem = appMenu.addItem(withTitle: "设置…", action: #selector(openSettings(_:)), keyEquivalent: ",")
+        settingsItem.target = self
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "退出 DNS Viewer", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         menu.addItem(appItem)
@@ -117,6 +127,24 @@ extension Notification.Name {
         logPanelGeometry(event: "shown")
     }
 
+    @objc private func openSettings(_ sender: Any?) {
+        closePanel()
+        if settingsController == nil {
+            let content = NSHostingController(rootView: SettingsView(settings: loginItemSettings))
+            content.sizingOptions = [.minSize, .intrinsicContentSize, .maxSize]
+            let window = NSWindow(contentViewController: content)
+            window.styleMask = [.titled, .closable]
+            window.title = "设置"
+            window.isReleasedWhenClosed = false
+            window.center()
+            settingsController = NSWindowController(window: window)
+        }
+        Task { await loginItemSettings.refresh() }
+        NSApp.activate()
+        settingsController?.showWindow(nil)
+        settingsController?.window?.makeKeyAndOrderFront(nil)
+    }
+
     private func createPanel(frame: CGRect) {
         let panel = StatusPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.title = "DNS Viewer"
@@ -136,18 +164,14 @@ extension Notification.Name {
 
         // A single native popover material provides a continuous backdrop without
         // refracting window edges behind the full panel. Controls may still use glass.
-        let background = NSVisualEffectView(frame: CGRect(origin: .zero, size: frame.size))
-        background.material = .popover
-        background.blendingMode = .behindWindow
-        background.state = .active
-        background.wantsLayer = true
-        background.layer?.cornerRadius = 16
-        background.layer?.masksToBounds = true
+        let background = PanelBackgroundView(frame: CGRect(origin: .zero, size: frame.size))
         let hosting = NSHostingView(rootView: DNSPanel(model: model, width: frame.width, height: frame.height,
-            onClose: { [weak self] in self?.closePanel() }))
+            onClose: { [weak self] in self?.closePanel() },
+            onOpenSettings: { [weak self] in self?.openSettings(nil) }))
         hosting.sizingOptions = []
         hosting.frame = background.bounds
         hosting.autoresizingMask = [.width, .height]
+        background.configureHosting(hosting)
         background.addSubview(hosting)
         panel.contentView = background
         self.panel = panel
@@ -158,7 +182,8 @@ extension Notification.Name {
         guard let panel else { return }
         if panel.frame.size != frame.size {
             hostingView?.rootView = DNSPanel(model: model, width: frame.width, height: frame.height,
-                onClose: { [weak self] in self?.closePanel() })
+                onClose: { [weak self] in self?.closePanel() },
+                onOpenSettings: { [weak self] in self?.openSettings(nil) })
         }
         panel.setFrame(frame, display: panel.isVisible)
     }
@@ -236,6 +261,13 @@ extension Notification.Name {
     @objc private func menuEndedTracking(_ notification: Notification) { trackingMenus = max(0, trackingMenus - 1) }
 
     func applicationDidResignActive(_ notification: Notification) { closePanel() }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        // Re-read changes made in System Settings when the user returns; no polling.
+        if settingsController?.window?.isVisible == true {
+            Task { await loginItemSettings.refresh() }
+        }
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         closePanel()

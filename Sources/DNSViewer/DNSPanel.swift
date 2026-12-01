@@ -7,6 +7,7 @@ struct DNSPanel: View {
     let width: CGFloat
     let height: CGFloat
     let onClose: () -> Void
+    let onOpenSettings: () -> Void
     @State private var showResolvers = false
     @State private var draft: DomainDraft?
     @State private var scrollRequest: EditorScrollRequest?
@@ -185,6 +186,9 @@ struct DNSPanel: View {
                 .separator,
                 .action(title: "退出 DNS Viewer") { NSApplication.shared.terminate(nil) }
             ]).frame(width: 26, height: 26).help("更多")
+            Button(action: onOpenSettings) {
+                Image(systemName: "gearshape").frame(width: 26, height: 26)
+            }.buttonStyle(.plain).help("设置").accessibilityLabel("设置")
             Spacer()
             if model.isLoadingConfiguration { ProgressView().controlSize(.mini) }
             Button { Task { await model.refreshConfiguration() } } label: {

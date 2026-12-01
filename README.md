@@ -17,6 +17,7 @@ open '/Users/shun/project/github/spe-shun/dns-viewer/dist/DNS Viewer.app'
 3. 点击“添加域名”，在列表内输入；点击每行右侧铅笔可直接编辑，按 Enter 或勾号保存，按 Escape 或叉号取消。编辑卡片内的“删除域名”会在原位置显示确认操作。所有增删改都在主面板内完成；点击外部收起面板后，未保存草稿仍保留，再次打开可继续。列表自动保存在本机，包括用户清空后的空列表。首次默认项为 `www.google.com`、`www.youtube.com`、`github.com`、`chatgpt.com`、`www.baidu.com`、`www.bilibili.com`、`km.sankuai.com`。只接受域名，不接受 URL、端口或路径；国际化域名使用 Punycode。
 4. 查询结果保存在本机，退出或重启应用后会恢复，不自动过期。新查询期间继续展示上一次的结果和时间，成功得到新结果后才覆盖；失败或取消会显示对应状态，并保留旧结果。查询中可取消一行或全部任务。网络配置变化会取消旧请求，并将已有结果标为“待刷新”；重启后也会将历史结果的配置与当前配置比较。修改域名或删除该行会清除对应历史结果。启动、打开面板、切换网络、刷新配置和修改 DNS 都不会自动执行 DNS 解析、路由或归属地查询。网站图标只在加入或修改域名时获取一次；打开面板和重启均只读本地，不因图标缺失或失败而自动请求。
 5. 面板根据所在显示器的可用区域限制宽高，最多 480×560 点。域名列表、行内编辑和结果在中间区域滚动，顶部操作区和底部工具区固定；底部更多菜单提供归属地服务链接、BrowserLeaks 入口和退出操作。
+6. 点击底部齿轮或按 Command-, 打开设置。在“登录时启动”中选择是否登录 macOS 后自动运行。开关显示系统回读状态；若需要批准，可打开系统设置处理，或取消申请。返回应用后会重新读取状态，没有轮询。建议先把应用放到固定的“应用程序”目录再开启，避免后续移动构建产物导致登录项路径变化。
 
 “DNS 配置入口”表示系统已配置的服务器列表，不能据此确定某次查询实际由哪台服务器响应。点击信息按钮可查看默认、按域名、按接口等解析器配置。`utun…` 只表示系统返回的路由接口，不能证明某个代理出口。显示的耗时包含本机调度、缓存、路由与归属地查询，不是上游 DNS 网络延迟。
 
@@ -27,6 +28,8 @@ open '/Users/shun/project/github/spe-shun/dns-viewer/dist/DNS Viewer.app'
 菜单会记住所显示的服务；若操作前服务已变化或消失，则提示重新打开菜单，不会改写自动切换后的另一个服务。写入由按钮触发，通过 SystemConfiguration 和 Authorization Services 申请系统网络配置权限；系统可能要求管理员授权。应用以普通用户权限运行。保存并应用后，应用重新读取持久配置与系统解析器，分别报告授权取消、保存失败、保存成功但应用失败，以及回读不一致或失败。VPN 等解析器可能继续生效，界面会展示回读到的配置。回读失败时不会继续把旧快照标为当前配置。
 
 开发和自动化测试没有执行任何真实 DNS 修改。真实写入只由使用者点击上述按钮触发。
+
+登录启动通过系统 `SMAppService.mainApp` 注册和注销，不创建自定义 LaunchAgent 或辅助常驻进程。启动、打开设置和构建均不会自动开启登录项；只有点击开关或“取消申请”才更改注册。真实登录启动是否获准由 macOS 决定，操作失败会显示错误并回读实际状态，不保存一个与系统脱节的开关值。
 
 ## 用 Xcode 运行
 
@@ -62,7 +65,7 @@ open 'dist/DNS Viewer.app'
 DNS_VIEWER_LIVE_TESTS=1 swift test --filter 'LiveQuerySmokeTests|SystemDNSCancellationTests'
 ```
 
-原生检查工具无法直接选中菜单栏图标时，可先退出已有实例，再使用下面的开发参数。辅助窗口显示实际使用的菜单栏图标，并提供“打开菜单栏面板”按钮，调用与状态栏图标相同的操作，展示实际使用的 NSPanel。辅助模式会向标准输出记录面板与屏幕的几何边界，不包含网络信息或凭据。该参数本身不发起 DNS/IP 查询或修改配置；已有列表的图标只从本地读取。首次创建默认列表时会按加入行为获取图标。普通启动不显示辅助窗口。
+原生检查工具无法直接选中菜单栏图标时，可先退出已有实例，再使用下面的开发参数。辅助窗口显示实际使用的菜单栏图标，并提供“打开菜单栏面板”按钮，调用与状态栏图标相同的操作，展示实际使用的 NSPanel。辅助模式会向标准输出记录面板与屏幕的几何边界，以及只读的登录项状态，不包含网络信息或凭据。该参数本身不发起 DNS/IP 查询或修改配置；已有列表的图标只从本地读取。首次创建默认列表时会按加入行为获取图标。普通启动不显示辅助窗口。
 
 ```bash
 open 'dist/DNS Viewer.app' --args --inspect-menu
@@ -135,9 +138,15 @@ HTTP 请求超时为 6 秒，资源总超时为 8 秒。限流会退避，不在
 
 随后将网站图标改为加入时一次获取、长期保留，新增行内手动重新获取入口，并完善首页及 manifest 图标发现和静态 SVG/WebP 支持。完整离线测试与 Release 双架构构建通过，覆盖加入与重启的请求边界、十年后不自动过期、旧缓存迁移、改名和删除后的迟到结果隔离、尺寸优先、SVG 资源限制及真实原生解码。独立实网检查成功取得 Google、YouTube、GitHub、ChatGPT、百度和哔哩哔哩的图标，共请求 9 次；重建加载器后再次读取六个网站，请求数仍为 9。这六份已验证图标已保存到本应用的本地图库，未再发起下载；原始结果与图像位于本地 `build/once-icons/`。实机菜单交互检查仍因原生检查工具报告 Mac 正在锁定而未完成。没有新增后台图标刷新，也没有修改系统 DNS。
 
+同日新增底部齿轮和 Command-, 设置入口，通过原生设置窗口提供登录启动开关。替身测试覆盖读取、注册和注销的回读、系统外部更改、待批准、取消及失败、并发操作隔离；没有实际注册或注销本机登录项。完整离线测试、Release 双架构构建与签名校验通过。完整应用经直接启动和 LaunchServices 启动的只读检查均返回 `notFound`，界面据实显示未找到登录项；真实启用及下一次登录启动仍待用户操作验证。设置窗口离屏渲染确认关闭、开启、待批准及不可用状态无裁切，从单行到批准提示再返回时，窗口能随内容在约 77 与 159 点之间调整高度，证据位于本地 `build/settings-corners/`。
+
+针对面板圆角外的白色区域，增加 `NSVisualEffectView.maskImage` 遮罩，并对 hosting 内容使用相同的 16 点圆角裁剪。此前只裁剪普通图层，未设置原生材质的专用遮罩。深浅色、三种尺寸、1x/2x 共 12 组离屏检查确认遮罩四角完全透明、中心及直边不透明。当前原生界面检查仍被工具报告的 Mac 锁定状态阻挡，尚未完成真实桌面的圆角和设置交互复核。
+
 ## 参考
 
 - [SwiftUI Liquid Glass](https://developer.apple.com/documentation/TechnologyOverviews/adopting-liquid-glass)
 - [MenuBarExtra](https://developer.apple.com/documentation/swiftui/menubarextra)
+- [SMAppService 登录启动](https://developer.apple.com/documentation/servicemanagement/smappservice)
+- [NSVisualEffectView 材质遮罩](https://developer.apple.com/documentation/appkit/nsvisualeffectview/maskimage)
 - [SystemConfiguration 授权配置](https://developer.apple.com/documentation/systemconfiguration/scpreferencescreatewithauthorization(_:_:_:_:))
 - [DB-IP Free API](https://db-ip.com/api/free)

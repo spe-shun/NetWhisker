@@ -37,11 +37,11 @@ extension Notification.Name {
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = AppModel(iconLoader: SiteIconLoader.shared)
     private let loginItemSettings = LoginItemSettings()
+    private let navigation = PanelNavigation()
     private var statusItem: NSStatusItem?
     private var panel: StatusPanel?
     private var hostingView: NSHostingView<DNSPanel>?
     private var inspectionController: NSWindowController?
-    private var settingsController: NSWindowController?
     private var localEventMonitor: Any?
     private var globalEventMonitor: Any?
     private var trackingMenus = 0
@@ -121,6 +121,7 @@ extension Notification.Name {
         if panel == nil { createPanel(frame: frame) }
         updatePanel(frame: frame)
         model.refreshPresentationDate()
+        if navigation.showsSettings { Task { await loginItemSettings.refresh() } }
         NSApp.activate()
         panel?.makeKeyAndOrderFront(nil)
         installDismissalMonitors()
@@ -128,21 +129,12 @@ extension Notification.Name {
     }
 
     @objc private func openSettings(_ sender: Any?) {
-        closePanel()
-        if settingsController == nil {
-            let content = NSHostingController(rootView: SettingsView(settings: loginItemSettings))
-            content.sizingOptions = [.minSize, .intrinsicContentSize, .maxSize]
-            let window = NSWindow(contentViewController: content)
-            window.styleMask = [.titled, .closable]
-            window.title = "设置"
-            window.isReleasedWhenClosed = false
-            window.center()
-            settingsController = NSWindowController(window: window)
+        navigation.showsSettings = true
+        if panel?.isVisible != true {
+            togglePanel(nil)
+        } else {
+            Task { await loginItemSettings.refresh() }
         }
-        Task { await loginItemSettings.refresh() }
-        NSApp.activate()
-        settingsController?.showWindow(nil)
-        settingsController?.window?.makeKeyAndOrderFront(nil)
     }
 
     private func createPanel(frame: CGRect) {
@@ -165,7 +157,8 @@ extension Notification.Name {
         // A single native popover material provides a continuous backdrop without
         // refracting window edges behind the full panel. Controls may still use glass.
         let background = PanelBackgroundView(frame: CGRect(origin: .zero, size: frame.size))
-        let hosting = NSHostingView(rootView: DNSPanel(model: model, width: frame.width, height: frame.height,
+        let hosting = NSHostingView(rootView: DNSPanel(model: model, navigation: navigation, loginItemSettings: loginItemSettings,
+            width: frame.width, height: frame.height,
             onClose: { [weak self] in self?.closePanel() },
             onOpenSettings: { [weak self] in self?.openSettings(nil) }))
         hosting.sizingOptions = []
@@ -181,7 +174,8 @@ extension Notification.Name {
     private func updatePanel(frame: CGRect) {
         guard let panel else { return }
         if panel.frame.size != frame.size {
-            hostingView?.rootView = DNSPanel(model: model, width: frame.width, height: frame.height,
+            hostingView?.rootView = DNSPanel(model: model, navigation: navigation, loginItemSettings: loginItemSettings,
+                width: frame.width, height: frame.height,
                 onClose: { [weak self] in self?.closePanel() },
                 onOpenSettings: { [weak self] in self?.openSettings(nil) })
         }
@@ -264,7 +258,7 @@ extension Notification.Name {
 
     func applicationDidBecomeActive(_ notification: Notification) {
         // Re-read changes made in System Settings when the user returns; no polling.
-        if settingsController?.window?.isVisible == true {
+        if panel?.isVisible == true && navigation.showsSettings {
             Task { await loginItemSettings.refresh() }
         }
     }

@@ -2,8 +2,14 @@ import SwiftUI
 import AppKit
 import DNSViewerCore
 
+@MainActor @Observable final class PanelNavigation {
+    var showsSettings = false
+}
+
 struct DNSPanel: View {
     @Bindable var model: AppModel
+    @Bindable var navigation: PanelNavigation
+    let loginItemSettings: LoginItemSettings
     let width: CGFloat
     let height: CGFloat
     let onClose: () -> Void
@@ -14,8 +20,39 @@ struct DNSPanel: View {
     @FocusState private var editorFocused: Bool
 
     var body: some View {
+        ZStack(alignment: .top) {
+            domainPage
+                .opacity(navigation.showsSettings ? 0 : 1)
+                .allowsHitTesting(!navigation.showsSettings)
+                .disabled(navigation.showsSettings)
+                .accessibilityHidden(navigation.showsSettings)
+            if navigation.showsSettings {
+                VStack(spacing: 0) {
+                    HStack(spacing: 10) {
+                        Button(action: returnToDomains) {
+                            Image(systemName: "chevron.left").frame(width: 26, height: 26)
+                        }.buttonStyle(.plain).help("返回域名列表").accessibilityLabel("返回域名列表")
+                        Text("设置").font(.headline)
+                        Spacer()
+                    }.padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 4)
+                    SettingsView(settings: loginItemSettings)
+                }
+            }
+        }
+        .frame(width: width, height: height, alignment: .top)
+        .onChange(of: navigation.showsSettings) { _, isShowing in
+            if isShowing {
+                editorFocused = false
+                showResolvers = false
+            }
+        }
+        .onExitCommand(perform: cancelOrClose)
+        .onReceive(NotificationCenter.default.publisher(for: .dnsPanelCancelRequested)) { _ in cancelOrClose() }
+    }
+
+    private var domainPage: some View {
         let errors = locationErrors
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             networkHeader
             queryToolbar
             ScrollViewReader { scroll in
@@ -27,7 +64,7 @@ struct DNSPanel: View {
                             if draft?.entryID == row.id {
                                 editor.id(row.id)
                             } else {
-                                DomainResultRow(row: row, model: model, canEdit: draft == nil,
+                                DomainResultRow(row: row, model: model, isVisible: !navigation.showsSettings, canEdit: draft == nil,
                                                 edit: { beginEditing(row.entry) })
                             }
                         }
@@ -40,7 +77,7 @@ struct DNSPanel: View {
                         if let error = model.queryStorageError {
                             Text(error).font(.caption).foregroundStyle(.red).padding(10)
                         }
-                        ForEach(errors, id: \.text) { LocationNotice(location: $0).padding(.vertical, 6) }
+                        ForEach(errors, id: \.text) { LocationNotice(location: $0, isVisible: !navigation.showsSettings).padding(.vertical, 6) }
                     }
                     .padding(.horizontal, 14).padding(.top, 2).padding(.bottom, 12)
                 }
@@ -50,20 +87,23 @@ struct DNSPanel: View {
                 .task(id: scrollRequest?.id) {
                     guard let request = scrollRequest else { return }
                     await Task.yield()
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, !navigation.showsSettings else { return }
                     scroll.scrollTo(request.target, anchor: .center)
                     if request.focusEditor && draft?.id == request.target { editorFocused = true }
                 }
             }
             footer
         }
-        .frame(width: width, height: height, alignment: .top)
-        .onExitCommand(perform: cancelOrClose)
-        .onReceive(NotificationCenter.default.publisher(for: .dnsPanelCancelRequested)) { _ in cancelOrClose() }
     }
 
+    private func returnToDomains() {
+        navigation.showsSettings = false
+        model.refreshPresentationDate()
+        if let id = draft?.id { scrollRequest = EditorScrollRequest(target: id, focusEditor: true) }
+    }
     private func cancelOrClose() {
-        if draft?.confirmDeletion == true { setDeleteConfirmation(false) }
+        if navigation.showsSettings { returnToDomains() }
+        else if draft?.confirmDeletion == true { setDeleteConfirmation(false) }
         else if draft != nil { cancelEditing() }
         else { onClose() }
     }
@@ -259,6 +299,7 @@ struct DNSPanel: View {
 private struct DomainResultRow: View {
     let row: DomainRow
     let model: AppModel
+    let isVisible: Bool
     let canEdit: Bool
     let edit: () -> Void
     @Environment(\.colorScheme) private var colorScheme
@@ -341,6 +382,7 @@ private struct DomainResultRow: View {
                     .fill(Color(nsColor: .controlBackgroundColor).opacity(reduceTransparency ? 1 : colorScheme == .dark ? 0.5 : 0.74))
             }
             .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(.primary.opacity(contrast == .increased ? 0.3 : 0.055), lineWidth: 0.5) }
+            .onChange(of: isVisible) { _, visible in if !visible { showQueryDetails = false } }
     }
     private func addressGroup(_ group: AddressGroup, visible: [AddressResult]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -389,6 +431,7 @@ private struct DomainResultRow: View {
 
 private struct LocationNotice: View {
     let location: IPLocationResult
+    let isVisible: Bool
     @State private var showError = false
     var body: some View {
         HStack(spacing: 6) {
@@ -400,6 +443,7 @@ private struct LocationNotice: View {
                     Text(location.text).font(.callout).textSelection(.enabled).padding(16).frame(width: 340)
                 }
         }.font(.caption).foregroundStyle(.secondary)
+            .onChange(of: isVisible) { _, visible in if !visible { showError = false } }
     }
 }
 

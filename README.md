@@ -4,7 +4,9 @@ DNS Viewer 是 macOS 26+ 原生菜单栏工具，使用 Swift 6、SwiftUI、AppK
 
 ## 打开和使用
 
-本机已构建的应用位于 `dist/DNS Viewer.app`。在 Finder 中双击它，或在终端执行：
+本机安装包位于 `dist/DNS Viewer.dmg`，适用于 macOS 26+，同时包含 Apple Silicon 和 Intel 架构。先退出正在运行的 DNS Viewer，再打开 DMG，将 `DNS Viewer.app` 拖入其中的 `Applications` 快捷入口，弹出磁盘映像，然后从“应用程序”启动。安装包是本地临时签名版本，未使用 Developer ID 签名或提交 Apple 公证。
+
+开发时也可以直接运行 `dist/DNS Viewer.app`。在 Finder 中双击它，或在终端执行：
 
 ```bash
 open '/Users/shun/project/github/spe-shun/dns-viewer/dist/DNS Viewer.app'
@@ -58,6 +60,14 @@ open 'dist/DNS Viewer.app'
 ```
 
 构建脚本执行 Release `xcodebuild`，生成包含 arm64 和 x86_64 的独立应用，并核验签名。产物输出到 `dist/DNS Viewer.app`；中间文件在 `build/DerivedData`，均被 Git 忽略。测试使用 Swift Testing，默认不访问公网，不申请网络配置授权，不修改系统 DNS。
+
+生成 DMG 安装包：
+
+```bash
+./scripts/package-dmg.sh
+```
+
+该命令先构建，再生成 `dist/DNS Viewer.dmg` 和对应的 `.sha256` 校验文件。已有最新构建时可用 `./scripts/package-dmg.sh --skip-build` 只打包。脚本在本仓库 `build/` 下暂存文件，将新镜像以只读方式挂载，核验包内应用签名、可执行文件及 `Applications` 链接后卸载；不安装应用、不启动包内程序，也不改 DNS 或登录项。可在 `dist/` 中执行 `shasum -a 256 -c 'DNS Viewer.dmg.sha256'` 复核下载后的完整性。
 
 可选只读联网检查需显式启用，会查询 `www.google.com`、系统路由，并向 DB-IP 请求一次 `8.8.8.8` 的归属地。公网服务不可用时该项会失败，不影响离线测试：
 
@@ -143,6 +153,8 @@ HTTP 请求超时为 6 秒，资源总超时为 8 秒。限流会退避，不在
 针对面板圆角外的白色区域，增加 `NSVisualEffectView.maskImage` 遮罩，并对 hosting 内容使用相同的 16 点圆角裁剪。此前只裁剪普通图层，未设置原生材质的专用遮罩。深浅色、三种尺寸、1x/2x 共 12 组离屏检查确认遮罩四角完全透明、中心及直边不透明。当前原生界面检查仍被工具报告的 Mac 锁定状态阻挡，尚未完成真实桌面的圆角和设置交互复核。
 
 按后续反馈，设置已改为下拉面板中的内部页面，独立设置窗口及其控制器已删除。返回箭头或 Escape 回到域名列表；原列表保持挂载，保留编辑草稿和结果展开状态，切页时移走编辑焦点并关闭详情浮层。Release 双架构构建及签名校验通过，480×560 与 320×300 点离屏集成渲染和页面往返的尺寸检查通过，证据位于本地 `build/inline-settings/`。原生检查工具仍报告 Mac 正在锁定，因此真实点击与键盘操作尚未复核；本轮未更改登录项或系统 DNS。
+
+2026-12-01 已生成约 1.8 MB 的本机 DMG 安装包。镜像校验、只读挂载、包内应用签名、可执行文件一致性及安装目录链接检查通过，验证结束已卸载临时磁盘；日志位于本地 `build/package-qa/package.log`。应用仍使用本地临时签名，DMG 打包不会使其获得 Developer ID 或 Apple 公证。
 
 ## 参考
 

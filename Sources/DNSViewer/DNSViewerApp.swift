@@ -148,6 +148,8 @@ extension Notification.Name {
 
     func windowWillClose(_ notification: Notification) {
         guard notification.object as? NSWindow === managementWindow else { return }
+        // AppKit may retain the closed window while the menu bar app stays resident.
+        managementWindow?.contentViewController = nil
         managementWindow = nil
         NSApp.setActivationPolicy(.accessory)
         updateVisibility()

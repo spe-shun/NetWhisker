@@ -33,6 +33,25 @@ public struct DomainRow: Identifiable, Sendable {
 }
 
 @MainActor @Observable public final class AppModel {
+    public var dnsEnabled: Bool {
+        get { moduleEnabled }
+        set {
+            guard newValue != moduleEnabled, !isWriting else { return }
+            moduleEnabled = newValue
+            moduleDefaults?.set(newValue, forKey: Self.moduleKey)
+            if newValue {
+                if hasStarted { startMonitoring() }
+                for row in rows { loadSiteIcon(row.id, operation: .cached) }
+            } else {
+                stopMonitoring()
+            }
+        }
+    }
+    private var moduleEnabled: Bool
+    private static let moduleKey = "dnsModule.enabled"
+    @ObservationIgnored private let moduleDefaults: UserDefaults?
+    @ObservationIgnored private var hasStarted = false
+
     public private(set) var rows: [DomainRow] = []
     public private(set) var configuration: DNSConfigurationSnapshot?
     public var selectedServiceID = ""
@@ -60,7 +79,9 @@ public struct DomainRow: Identifiable, Sendable {
     public init(engine: any DomainQuerying = SystemDomainQueryEngine(),
                 configurationProvider: any DNSConfigurationProviding = DNSConfigurationController(),
                 store: DomainStore = DomainStore(), concurrency: Int = 3,
-                iconLoader: (any SiteIconLoading)? = nil) {
+                iconLoader: (any SiteIconLoading)? = nil, moduleDefaults: UserDefaults? = nil) {
+        self.moduleDefaults = moduleDefaults
+        moduleEnabled = moduleDefaults?.object(forKey: Self.moduleKey) as? Bool ?? true
         self.engine = engine; self.configurationProvider = configurationProvider
         self.store = store; self.concurrency = max(1, concurrency)
         self.iconLoader = iconLoader
@@ -80,12 +101,14 @@ public struct DomainRow: Identifiable, Sendable {
                 rows[index].resultConfigurationFingerprint = record.configurationFingerprint
             }
         } catch { queryStorageError = error.localizedDescription }
-        for row in rows { loadSiteIcon(row.id, operation: createsDefaultDomains ? .acquire : .cached) }
+        if moduleEnabled {
+            for row in rows { loadSiteIcon(row.id, operation: createsDefaultDomains ? .acquire : .cached) }
+        }
     }
     private enum IconOperation { case cached, acquire, refresh }
     public func refreshSiteIcon(_ id: UUID) { loadSiteIcon(id, operation: .refresh) }
     private func loadSiteIcon(_ id: UUID, operation: IconOperation) {
-        guard let iconLoader, let index = rows.firstIndex(where: { $0.id == id }) else { return }
+        guard dnsEnabled, let iconLoader, let index = rows.firstIndex(where: { $0.id == id }) else { return }
         iconTasks.removeValue(forKey: id)?.cancel()
         let token = UUID()
         let domain = rows[index].entry.domain
@@ -114,6 +137,25 @@ public struct DomainRow: Identifiable, Sendable {
         return Array(Set(configuration.resolvers.flatMap(\.nameservers))).sorted()
     }
     public func start() {
+        hasStarted = true
+        if dnsEnabled { startMonitoring() }
+    }
+    private func stopMonitoring() {
+        monitor?.stop()
+        monitor = nil
+        refreshTask?.cancel()
+        refreshTask = nil
+        configurationGeneration = UUID()
+        isLoadingConfiguration = false
+        cancelAll()
+        for task in iconTasks.values { task.cancel() }
+        iconTasks.removeAll()
+        for i in rows.indices { rows[i].isLoadingIcon = false }
+        configuration = nil
+        configurationError = nil
+        writeMessage = nil
+    }
+    private func startMonitoring() {
         guard monitor == nil else { return }
         monitor = NetworkConfigurationMonitor { [weak self] in
             Task { @MainActor [weak self] in self?.scheduleConfigurationRefresh() }
@@ -122,6 +164,7 @@ public struct DomainRow: Identifiable, Sendable {
         scheduleConfigurationRefresh()
     }
     private func scheduleConfigurationRefresh() {
+        guard dnsEnabled else { return }
         refreshTask?.cancel()
         refreshTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(200))
@@ -130,6 +173,7 @@ public struct DomainRow: Identifiable, Sendable {
         }
     }
     public func refreshConfiguration() async {
+        guard dnsEnabled else { return }
         let token = UUID(); configurationGeneration = token
         isLoadingConfiguration = true
         do {
@@ -167,7 +211,7 @@ public struct DomainRow: Identifiable, Sendable {
         }
     }
     public func writeDNS(_ action: DNSWriteAction, expectedServiceID: String? = nil) async {
-        guard !isWriting else { return }
+        guard dnsEnabled, !isWriting else { return }
         if let expectedServiceID,
            expectedServiceID != selectedServiceID || configuration?.services.contains(where: { $0.id == expectedServiceID }) != true {
             writeMessage = "网络服务已变化，请重新打开 DNS 设置。"
@@ -225,12 +269,14 @@ public struct DomainRow: Identifiable, Sendable {
         } catch { editingError = error.localizedDescription }
     }
     public func query(_ id: UUID) {
+        guard dnsEnabled else { return }
         guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
         cancel(id)
         let token = UUID(); rows[index].generation = token; rows[index].phase = .queued
         pending.append((id, token)); pump()
     }
     public func queryAll() {
+        guard dnsEnabled else { return }
         cancelAll()
         for index in rows.indices {
             let token = UUID(); rows[index].generation = token; rows[index].phase = .queued

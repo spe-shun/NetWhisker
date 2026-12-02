@@ -79,6 +79,31 @@ struct AppModelTests {
     }
     private enum WaitError: Error { case timeout }
 
+    @Test func disabledDNSModuleSurvivesRelaunchAndSkipsReadsQueriesAndWrites() async throws {
+        try await withStore { store, defaults in
+            let engine = ControlledQueryEngine()
+            let provider = ModelConfigurationProvider()
+            let first = AppModel(engine: engine, configurationProvider: provider, store: store, moduleDefaults: defaults)
+            first.dnsEnabled = false
+            let next = AppModel(engine: engine, configurationProvider: provider, store: store, moduleDefaults: defaults)
+            #expect(!next.dnsEnabled)
+            next.start()
+            await next.refreshConfiguration()
+            next.queryAll()
+            await next.writeDNS(.automatic)
+            #expect(await provider.reads == 0)
+            #expect(await provider.writes == 0)
+            #expect(await engine.calls.isEmpty)
+            #expect(!next.isQuerying)
+            next.dnsEnabled = true
+            await next.refreshConfiguration()
+            #expect(next.currentDNSServers == ["192.0.2.53"])
+            #expect(await engine.calls.isEmpty)
+            next.dnsEnabled = false
+            #expect(next.configuration == nil)
+        }
+    }
+
     @Test func initializationAndConfigurationChangesNeverQuery() async throws {
         try await withStore { store, _ in
             let engine = ControlledQueryEngine()

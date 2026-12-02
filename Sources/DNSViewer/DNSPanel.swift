@@ -4,6 +4,7 @@ import DNSViewerCore
 
 @MainActor @Observable final class PanelNavigation {
     var showsSettings = false
+    var showsDNSDetails = false
 }
 
 struct DNSPanel: View {
@@ -14,7 +15,8 @@ struct DNSPanel: View {
     let height: CGFloat
     let onClose: () -> Void
     let onOpenSettings: () -> Void
-    @State private var showResolvers = false
+    var isManagementWindow = false
+    var onBack: (() -> Void)?
     @State private var draft: DomainDraft?
     @State private var scrollRequest: EditorScrollRequest?
     @FocusState private var editorFocused: Bool
@@ -41,19 +43,23 @@ struct DNSPanel: View {
         }
         .frame(width: width, height: height, alignment: .top)
         .onChange(of: navigation.showsSettings) { _, isShowing in
-            if isShowing {
-                editorFocused = false
-                showResolvers = false
-            }
+            if isShowing { editorFocused = false }
         }
         .onExitCommand(perform: cancelOrClose)
-        .onReceive(NotificationCenter.default.publisher(for: .dnsPanelCancelRequested)) { _ in cancelOrClose() }
+        .onReceive(NotificationCenter.default.publisher(for: .dnsPanelCancelRequested)) { _ in if !isManagementWindow { cancelOrClose() } }
     }
 
     private var domainPage: some View {
         let errors = locationErrors
         return VStack(spacing: 0) {
-            networkHeader
+            if let onBack {
+                HStack {
+                    Button(action: onBack) { Label("控制台", systemImage: "chevron.left") }
+                        .buttonStyle(.plain)
+                    Spacer()
+                }.padding(.horizontal, 16).padding(.top, 12)
+            }
+            DNSServiceHeader(model: model)
             queryToolbar
             ScrollViewReader { scroll in
                 ScrollView {
@@ -92,7 +98,7 @@ struct DNSPanel: View {
                     if request.focusEditor && draft?.id == request.target { editorFocused = true }
                 }
             }
-            footer
+            if !isManagementWindow { footer }
         }
     }
 
@@ -155,7 +161,59 @@ struct DNSPanel: View {
         else { draft?.error = model.editingError; model.editingError = nil }
     }
 
-    private var networkHeader: some View {
+    private var queryToolbar: some View {
+        HStack(spacing: 10) {
+            Button { beginEditing(nil) } label: {
+                Label("添加域名", systemImage: "plus.circle.fill")
+                    .font(.system(size: 12, weight: .medium))
+            }.buttonStyle(.plain).foregroundStyle(.secondary).disabled(draft != nil)
+            Spacer()
+            if model.isQuerying {
+                Button("取消") { model.cancelAll() }.buttonStyle(.plain).font(.caption)
+            }
+            Button("全部查询", systemImage: "arrow.clockwise") { model.queryAll() }
+                .buttonStyle(.glassProminent).controlSize(.small)
+                .disabled(model.rows.isEmpty)
+        }.padding(.horizontal, 18).padding(.vertical, 12)
+    }
+
+    private var footer: some View {
+        HStack(spacing: 8) {
+            NativeMenuButton(systemImage: "ellipsis.circle", accessibilityLabel: "更多", items: [
+                .action(title: "Proxycheck") { open("https://proxycheck.io") },
+                .action(title: "DB-IP") { open("https://db-ip.com") },
+                .action(title: "BrowserLeaks", systemImage: "arrow.up.right.square") { open("https://browserleaks.com/ip") },
+                .separator,
+                .action(title: "退出 DNS Viewer") { NSApplication.shared.terminate(nil) }
+            ]).frame(width: 26, height: 26).help("更多")
+            Button(action: onOpenSettings) {
+                Image(systemName: "gearshape").frame(width: 26, height: 26)
+            }.buttonStyle(.plain).help("设置").accessibilityLabel("设置")
+            Spacer()
+            if model.isLoadingConfiguration { ProgressView().controlSize(.mini) }
+            Button { Task { await model.refreshConfiguration() } } label: {
+                Label("刷新配置", systemImage: "arrow.clockwise")
+            }.buttonStyle(.plain).help("只读取系统配置，不查询域名或 IP 归属地")
+        }.font(.system(size: 11)).foregroundStyle(.secondary)
+            .padding(.horizontal, 14).padding(.vertical, 5)
+            .overlay(alignment: .top) { Rectangle().fill(.primary.opacity(0.06)).frame(height: 0.5) }
+    }
+    private func open(_ string: String) { if let url = URL(string: string) { NSWorkspace.shared.open(url) } }
+    private var locationErrors: [IPLocationResult] {
+        var errors: [IPLocationResult] = []
+        for location in model.rows.compactMap(\.result).flatMap(\.addresses).map(\.location)
+        where location.status == .failed || location.status == .rateLimited {
+            if !errors.contains(location) { errors.append(location) }
+        }
+        return errors
+    }
+}
+
+struct DNSServiceHeader: View {
+    @Bindable var model: AppModel
+    @State private var showResolvers = false
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 NetworkEmblem(symbol: serviceSymbol)
@@ -201,44 +259,6 @@ struct DNSPanel: View {
         }.padding(.horizontal, 18).padding(.top, 18).padding(.bottom, 6)
     }
 
-    private var queryToolbar: some View {
-        HStack(spacing: 10) {
-            Button { beginEditing(nil) } label: {
-                Label("添加域名", systemImage: "plus.circle.fill")
-                    .font(.system(size: 12, weight: .medium))
-            }.buttonStyle(.plain).foregroundStyle(.secondary).disabled(draft != nil)
-            Spacer()
-            if model.isQuerying {
-                Button("取消") { model.cancelAll() }.buttonStyle(.plain).font(.caption)
-            }
-            Button("全部查询", systemImage: "arrow.clockwise") { model.queryAll() }
-                .buttonStyle(.glassProminent).controlSize(.small)
-                .disabled(model.rows.isEmpty)
-        }.padding(.horizontal, 18).padding(.vertical, 12)
-    }
-
-    private var footer: some View {
-        HStack(spacing: 8) {
-            NativeMenuButton(systemImage: "ellipsis.circle", accessibilityLabel: "更多", items: [
-                .action(title: "Proxycheck") { open("https://proxycheck.io") },
-                .action(title: "DB-IP") { open("https://db-ip.com") },
-                .action(title: "BrowserLeaks", systemImage: "arrow.up.right.square") { open("https://browserleaks.com/ip") },
-                .separator,
-                .action(title: "退出 DNS Viewer") { NSApplication.shared.terminate(nil) }
-            ]).frame(width: 26, height: 26).help("更多")
-            Button(action: onOpenSettings) {
-                Image(systemName: "gearshape").frame(width: 26, height: 26)
-            }.buttonStyle(.plain).help("设置").accessibilityLabel("设置")
-            Spacer()
-            if model.isLoadingConfiguration { ProgressView().controlSize(.mini) }
-            Button { Task { await model.refreshConfiguration() } } label: {
-                Label("刷新配置", systemImage: "arrow.clockwise")
-            }.buttonStyle(.plain).help("只读取系统配置，不查询域名或 IP 归属地")
-        }.font(.system(size: 11)).foregroundStyle(.secondary)
-            .padding(.horizontal, 14).padding(.vertical, 5)
-            .overlay(alignment: .top) { Rectangle().fill(.primary.opacity(0.06)).frame(height: 0.5) }
-    }
-    private func open(_ string: String) { if let url = URL(string: string) { NSWorkspace.shared.open(url) } }
     private var selectedService: NetworkServiceInfo? {
         model.configuration?.services.first { $0.id == model.selectedServiceID }
     }
@@ -263,14 +283,6 @@ struct DNSPanel: View {
             .action(title: "设为 127.0.0.1") { Task { await model.writeDNS(.loopback, expectedServiceID: serviceID) } },
             .action(title: "恢复自动") { Task { await model.writeDNS(.automatic, expectedServiceID: serviceID) } }
         ]
-    }
-    private var locationErrors: [IPLocationResult] {
-        var errors: [IPLocationResult] = []
-        for location in model.rows.compactMap(\.result).flatMap(\.addresses).map(\.location)
-        where location.status == .failed || location.status == .rateLimited {
-            if !errors.contains(location) { errors.append(location) }
-        }
-        return errors
     }
     private var resolverDetails: some View {
         ScrollView {

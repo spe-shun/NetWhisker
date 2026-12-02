@@ -34,13 +34,18 @@ extension Notification.Name {
 
 /// Owns a screen-bounded native panel; result and error text only scroll inside it.
 /// Hiding the panel preserves its hosting view and any unfinished inline edit.
-@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let model = AppModel(iconLoader: SiteIconLoader.shared)
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private let model = AppModel(iconLoader: SiteIconLoader.shared, moduleDefaults: .standard)
     private let loginItemSettings = LoginItemSettings()
     private let navigation = PanelNavigation()
+    private let dashboard = NetworkDashboardModel()
+    private let managementNavigation = ManagementNavigation()
+    private let widgetPublisher = NetworkWidgetPublisher()
+    private var managementWindow: NSWindow?
+    private var finishing = false
     private var statusItem: NSStatusItem?
     private var panel: StatusPanel?
-    private var hostingView: NSHostingView<DNSPanel>?
+    private var hostingView: NSHostingView<MenuConsole>?
     private var inspectionController: NSWindowController?
     private var localEventMonitor: Any?
     private var globalEventMonitor: Any?
@@ -63,7 +68,14 @@ extension Notification.Name {
             name: NSMenu.didBeginTrackingNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(menuEndedTracking(_:)),
             name: NSMenu.didEndTrackingNotification, object: nil)
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(self, selector: #selector(willSleep), name: NSWorkspace.willSleepNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(didWake), name: NSWorkspace.didWakeNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(displaysSlept), name: NSWorkspace.screensDidSleepNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(displaysWoke), name: NSWorkspace.screensDidWakeNotification, object: nil)
         model.start()
+        dashboard.start()
+        observeReadings()
         // Preview the actual status image and open the real panel through its normal action.
         // This launcher never starts a domain query or changes DNS configuration.
         if ProcessInfo.processInfo.arguments.contains("--inspect-menu") {
@@ -87,6 +99,103 @@ extension Notification.Name {
             inspectionController?.showWindow(nil)
             NSApp.activate()
             launcher.makeKeyAndOrderFront(nil)
+        } else if !Self.isLoginLaunch && !ProcessInfo.processInfo.arguments.contains("--background") {
+            showManagement()
+        }
+    }
+
+    private static var isLoginLaunch: Bool {
+        NSAppleEventManager.shared().currentAppleEvent?
+            .paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showManagement()
+        return false
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if urls.contains(where: { $0.scheme == "dnsviewer" && $0.host == "network" }) {
+            managementNavigation.selection = .overview
+            showManagement()
+        }
+    }
+
+    @objc private func showManagement() {
+        closePanel()
+        NSApp.setActivationPolicy(.regular)
+        if managementWindow == nil {
+            let root = NetworkManagementView(model: model, dashboard: dashboard,
+                                             loginItemSettings: loginItemSettings, navigation: managementNavigation)
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 940, height: 620),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                                  backing: .buffered, defer: false)
+            window.contentViewController = NSHostingController(rootView: root)
+            window.toolbarStyle = .unified
+            window.contentMinSize = NSSize(width: 740, height: 480)
+            window.setContentSize(NSSize(width: 940, height: 620))
+            window.center()
+            window.setFrameAutosaveName("NetworkManagement")
+            window.isReleasedWhenClosed = false
+            window.delegate = self
+            managementWindow = window
+        }
+        if managementWindow?.isMiniaturized == true { managementWindow?.deminiaturize(nil) }
+        NSApp.activate()
+        managementWindow?.makeKeyAndOrderFront(nil)
+        updateVisibility()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard notification.object as? NSWindow === managementWindow else { return }
+        managementWindow = nil
+        NSApp.setActivationPolicy(.accessory)
+        updateVisibility()
+    }
+
+    func windowDidChangeOcclusionState(_ notification: Notification) { updateVisibility() }
+    func windowDidMiniaturize(_ notification: Notification) { updateVisibility() }
+    func windowDidDeminiaturize(_ notification: Notification) { updateVisibility() }
+
+    private var displaysSleeping = false
+    private func updateVisibility() {
+        let mainVisible = managementWindow.map { $0.isVisible && !$0.isMiniaturized && $0.occlusionState.contains(.visible) } ?? false
+        dashboard.setWindowVisible(!displaysSleeping && (mainVisible || panel?.isVisible == true))
+    }
+
+    @objc private func willSleep() { dashboard.setSleeping(true) }
+    @objc private func didWake() { dashboard.setSleeping(false); updateVisibility() }
+    @objc private func displaysSlept() { displaysSleeping = true; updateVisibility() }
+    @objc private func displaysWoke() { displaysSleeping = false; updateVisibility() }
+
+    private func observeReadings() {
+        guard !finishing else { return }
+        withObservationTracking {
+            let traffic = dashboard.traffic
+            let lastTraffic = dashboard.widgetTraffic
+            let quality = dashboard.quality
+            let snapshot = NetworkWidgetSnapshot(environmentEnabled: dashboard.environmentEnabled,
+                trafficEnabled: dashboard.trafficMode != .off, qualityEnabled: dashboard.qualityEnabled,
+                environment: dashboard.environment?.serviceName ?? dashboard.environment?.interfaceName,
+                uploadBytesPerSecond: lastTraffic?.uploadBytesPerSecond, downloadBytesPerSecond: lastTraffic?.downloadBytesPerSecond,
+                sampledAt: lastTraffic?.sampledAt, successfulProbes: quality.attempts > 0 ? quality.successes : nil,
+                completedProbes: quality.attempts > 0 ? quality.attempts : nil, qualitySampledAt: quality.lastCheckedAt, updatedAt: Date())
+            widgetPublisher.publish(snapshot, isSamplingTraffic: traffic != nil)
+            if let item = statusItem, let button = item.button {
+                let text: String
+                if dashboard.trafficMode == .always, let traffic {
+                    text = " ↓" + MenuRate.format(traffic.downloadBytesPerSecond) + " ↑" + MenuRate.format(traffic.uploadBytesPerSecond)
+                } else { text = "" }
+                if text != button.title {
+                    item.length = text.isEmpty ? NSStatusItem.squareLength : NSStatusItem.variableLength
+                    button.imagePosition = text.isEmpty ? .imageOnly : .imageLeading
+                    button.font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+                    button.title = text
+                    button.setAccessibilityLabel(text.isEmpty ? "DNS Viewer" : "DNS Viewer " + text)
+                }
+            }
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in self?.observeReadings() }
         }
     }
 
@@ -96,6 +205,8 @@ extension Notification.Name {
         let appMenu = NSMenu(title: "DNS Viewer")
         let settingsItem = appMenu.addItem(withTitle: "设置…", action: #selector(openSettings(_:)), keyEquivalent: ",")
         settingsItem.target = self
+        let mainItem = appMenu.addItem(withTitle: "打开网络管理", action: #selector(showManagement), keyEquivalent: "0")
+        mainItem.target = self
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "退出 DNS Viewer", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
@@ -112,29 +223,60 @@ extension Notification.Name {
         edit.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editItem.submenu = edit
         menu.addItem(editItem)
+        let windowMenu = NSMenu(title: "窗口")
+        windowMenu.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowMenu.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        let windowItem = NSMenuItem()
+        windowItem.submenu = windowMenu
+        menu.addItem(windowItem)
+        NSApp.windowsMenu = windowMenu
         NSApp.mainMenu = menu
     }
 
     @objc private func togglePanel(_ sender: Any?) {
         if panel?.isVisible == true { closePanel(); return }
-        guard let frame = PanelPlacement.frame(for: statusItem?.button) else { return }
+        guard let frame = currentPanelFrame() else { return }
         if panel == nil { createPanel(frame: frame) }
         updatePanel(frame: frame)
         model.refreshPresentationDate()
         if navigation.showsSettings { Task { await loginItemSettings.refresh() } }
         NSApp.activate()
         panel?.makeKeyAndOrderFront(nil)
+        updateVisibility()
         installDismissalMonitors()
         logPanelGeometry(event: "shown")
     }
 
     @objc private func openSettings(_ sender: Any?) {
+        if managementWindow?.isKeyWindow == true && panel?.isVisible != true {
+            managementNavigation.selection = .settings
+            return
+        }
         navigation.showsSettings = true
         if panel?.isVisible != true {
             togglePanel(nil)
         } else {
             Task { await loginItemSettings.refresh() }
         }
+    }
+
+    private func currentPanelFrame() -> CGRect? {
+        let size: CGSize
+        if navigation.showsSettings { size = CGSize(width: 394, height: 356) }
+        else if navigation.showsDNSDetails && model.dnsEnabled { size = CGSize(width: 480, height: 560) }
+        else {
+            size = CGSize(width: 372, height: MenuConsole.homeHeight(model: model, dashboard: dashboard))
+        }
+        return PanelPlacement.frame(for: statusItem?.button, preferredSize: size)
+    }
+
+    private func makeConsole(size: CGSize) -> MenuConsole {
+        MenuConsole(model: model, dashboard: dashboard, navigation: navigation, login: loginItemSettings, size: size,
+                    openMain: { [weak self] in self?.showManagement() }, close: { [weak self] in self?.closePanel() },
+                    resize: { [weak self] in
+                        guard let self, let frame = self.currentPanelFrame(), self.panel?.isVisible == true else { return }
+                        self.updatePanel(frame: frame)
+                    })
     }
 
     private func createPanel(frame: CGRect) {
@@ -157,10 +299,7 @@ extension Notification.Name {
         // A single native popover material provides a continuous backdrop without
         // refracting window edges behind the full panel. Controls may still use glass.
         let background = PanelBackgroundView(frame: CGRect(origin: .zero, size: frame.size))
-        let hosting = NSHostingView(rootView: DNSPanel(model: model, navigation: navigation, loginItemSettings: loginItemSettings,
-            width: frame.width, height: frame.height,
-            onClose: { [weak self] in self?.closePanel() },
-            onOpenSettings: { [weak self] in self?.openSettings(nil) }))
+        let hosting = NSHostingView(rootView: makeConsole(size: frame.size))
         hosting.sizingOptions = []
         hosting.frame = background.bounds
         hosting.autoresizingMask = [.width, .height]
@@ -174,10 +313,7 @@ extension Notification.Name {
     private func updatePanel(frame: CGRect) {
         guard let panel else { return }
         if panel.frame.size != frame.size {
-            hostingView?.rootView = DNSPanel(model: model, navigation: navigation, loginItemSettings: loginItemSettings,
-                width: frame.width, height: frame.height,
-                onClose: { [weak self] in self?.closePanel() },
-                onOpenSettings: { [weak self] in self?.openSettings(nil) })
+            hostingView?.rootView = makeConsole(size: frame.size)
         }
         panel.setFrame(frame, display: panel.isVisible)
     }
@@ -191,6 +327,7 @@ extension Notification.Name {
         if let global { NSEvent.removeMonitor(global) }
         // Do not replace the root view or end editing here: its draft survives hiding.
         panel?.orderOut(nil)
+        updateVisibility()
     }
 
     private func installDismissalMonitors() {
@@ -226,7 +363,7 @@ extension Notification.Name {
 
     @objc private func screenParametersChanged(_ notification: Notification) {
         guard panel?.isVisible == true else { return }
-        guard let frame = PanelPlacement.frame(for: statusItem?.button) else { closePanel(); return }
+        guard let frame = currentPanelFrame() else { closePanel(); return }
         updatePanel(frame: frame)
         logPanelGeometry(event: "screenChanged")
     }
@@ -265,6 +402,9 @@ extension Notification.Name {
 
     func applicationWillTerminate(_ notification: Notification) {
         closePanel()
+        finishing = true
+        dashboard.stop()
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
         NotificationCenter.default.removeObserver(self)
     }
 }

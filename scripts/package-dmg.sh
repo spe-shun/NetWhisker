@@ -45,6 +45,8 @@ hdiutil attach -readonly -nobrowse -noautoopen \
 [[ "$(readlink "$MOUNT_POINT/Applications")" == /Applications ]]
 codesign --verify --deep --strict "$MOUNT_POINT/DNS Viewer.app"
 cmp "$APP/Contents/MacOS/DNS Viewer" "$MOUNT_POINT/DNS Viewer.app/Contents/MacOS/DNS Viewer"
+WIDGET_EXECUTABLE="Contents/PlugIns/NetworkWidget.appex/Contents/MacOS/NetworkWidget"
+cmp "$APP/$WIDGET_EXECUTABLE" "$MOUNT_POINT/DNS Viewer.app/$WIDGET_EXECUTABLE"
 hdiutil detach "$MOUNT_POINT"
 MOUNTED=false
 

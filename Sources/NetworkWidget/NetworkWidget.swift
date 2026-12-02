@@ -17,7 +17,11 @@ private struct NetworkProvider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping (NetworkEntry) -> Void) {
-        completion(NetworkEntry(date: Date(), snapshot: NetworkWidgetSnapshot.read()))
+        if context.isPreview {
+            completion(placeholder(in: context))
+        } else {
+            completion(NetworkEntry(date: Date(), snapshot: NetworkWidgetSnapshot.read()))
+        }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<NetworkEntry>) -> Void) {

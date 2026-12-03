@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Network
 import Testing
@@ -22,7 +23,7 @@ private final class DashboardFixture {
     let observer = DashboardPathObserver()
     var path = DashboardNetworkPath(environment: .init(interfaceName: "en0", serviceName: "Wi-Fi", addresses: [],
                                                         gateways: [], dnsServers: []), trafficInterface: "en0", identity: ["A"])
-    var counters: TrafficCounters? = .init(received: 10, sent: 20, uptime: 100)
+    var counters: TrafficCounters? = .init(interfaceIndex: 1, received: 10, sent: 20, uptime: 100)
     var date = Date()
     let suite = "test.network.dashboard." + UUID().uuidString
     lazy var defaults = UserDefaults(suiteName: suite)!
@@ -195,6 +196,58 @@ struct NetworkDashboardTests {
         #expect(reopened.setQualityTarget("") && !reopened.qualityEnabled)
     }
 
+    @Test @MainActor func mibReaderKeepsFullWidthAndRechecksReusedIndices() throws {
+        func record(_ name: String, received: UInt64, sent: UInt64) -> ifmibdata {
+            var record = ifmibdata()
+            withUnsafeMutableBytes(of: &record.ifmd_name) { $0.copyBytes(from: name.utf8) }
+            record.ifmd_data.ifi_ibytes = received
+            record.ifmd_data.ifi_obytes = sent
+            return record
+        }
+        let received: UInt64 = (1 << 32) + 17
+        let sent: UInt64 = (1 << 42) + 91
+        var records = [UInt32(7): record("en0", received: received, sent: sent)]
+        var index: UInt32 = 7
+        var nameLookups = 0
+        let reader = InterfaceTrafficReader(indexForName: { _ in nameLookups += 1; return index },
+                                            readData: { records[$0] })
+        let first = try #require(reader.counters(interface: "en0"))
+        #expect(first.received == received && first.sent == sent && first.interfaceIndex == 7)
+        records[7] = record("en0", received: received + 1, sent: sent + 37)
+        let next = try #require(reader.counters(interface: "en0"))
+        #expect(next.received - first.received == 1 && next.sent - first.sent == 37 && nameLookups == 1)
+
+        records[7] = record("en1", received: 3, sent: 4)
+        index = 9
+        records[9] = record("en0", received: received + 50, sent: sent + 51)
+        let replaced = try #require(reader.counters(interface: "en0"))
+        #expect(replaced.interfaceIndex == 9 && replaced.received == received + 50 && nameLookups == 2)
+        records[9] = nil
+        index = 0
+        #expect(reader.counters(interface: "en0") == nil)
+        index = 11
+        records[11] = record("en0", received: 1, sent: 2)
+        #expect(reader.counters(interface: "en0")?.interfaceIndex == 11)
+    }
+
+    @Test @MainActor func ratesCrossFourGiBAndResetOnInterfaceReplacement() {
+        let f = DashboardFixture()
+        let boundary: UInt64 = 1 << 32
+        f.counters = .init(interfaceIndex: 7, received: boundary - 13, sent: boundary + 102, uptime: 100)
+        let model = f.model()
+        defer { model.stop(); f.defaults.removePersistentDomain(forName: f.suite) }
+        model.start()
+        f.counters = .init(interfaceIndex: 7, received: boundary + 14, sent: boundary + 105, uptime: 102)
+        model.sampleTraffic(interface: "en0")
+        #expect(model.traffic?.downloadBytesPerSecond == 13.5 && model.traffic?.uploadBytesPerSecond == 1.5)
+        f.counters = .init(interfaceIndex: 9, received: boundary + 300, sent: boundary + 401, uptime: 104)
+        model.sampleTraffic(interface: "en0")
+        #expect(model.traffic == nil && model.trafficHistory.isEmpty)
+        f.counters = .init(interfaceIndex: 9, received: boundary + 312, sent: boundary + 423, uptime: 106)
+        model.sampleTraffic(interface: "en0")
+        #expect(model.traffic?.downloadBytesPerSecond == 6 && model.traffic?.uploadBytesPerSecond == 11)
+    }
+
     @Test @MainActor func counterDeltasIgnoreResetsSleepAndHandoffs() {
         let f = DashboardFixture()
         let model = f.model()
@@ -202,19 +255,19 @@ struct NetworkDashboardTests {
         defer { model.stop(); f.defaults.removePersistentDomain(forName: f.suite) }
         model.setWindowVisible(true)
         model.start()
-        f.counters = .init(received: 2010, sent: 1020, uptime: 102)
+        f.counters = .init(interfaceIndex: 1, received: 2010, sent: 1020, uptime: 102)
         model.sampleTraffic(interface: "en0")
         #expect(model.traffic?.downloadBytesPerSecond == 1000)
         #expect(model.traffic?.uploadBytesPerSecond == 500)
-        f.counters = .init(received: 0, sent: 0, uptime: 103)
+        f.counters = .init(interfaceIndex: 1, received: 0, sent: 0, uptime: 103)
         model.sampleTraffic(interface: "en0")
         #expect(model.trafficHistory.isEmpty && model.traffic == nil)
         for n in 1...40 {
-            f.counters = .init(received: UInt64(n), sent: UInt64(n), uptime: 103 + Double(n))
+            f.counters = .init(interfaceIndex: 1, received: UInt64(n), sent: UInt64(n), uptime: 103 + Double(n))
             model.sampleTraffic(interface: "en0")
         }
         #expect(model.trafficHistory.count == 30)
-        f.counters = .init(received: 9999, sent: 9999, uptime: 501)
+        f.counters = .init(interfaceIndex: 1, received: 9999, sent: 9999, uptime: 501)
         model.sampleTraffic(interface: "en0")
         #expect(model.traffic == nil)
         model.setSleeping(true)
@@ -241,7 +294,7 @@ struct NetworkDashboardTests {
         model.environmentEnabled = false
         model.setWindowVisible(true)
         model.start()
-        f.counters = .init(received: 20, sent: 30, uptime: 102)
+        f.counters = .init(interfaceIndex: 1, received: 20, sent: 30, uptime: 102)
         model.sampleTraffic(interface: "en0")
         let lastSample = model.traffic
         #expect(lastSample != nil)
@@ -250,14 +303,14 @@ struct NetworkDashboardTests {
         f.path = DashboardNetworkPath(environment: f.path.environment, trafficInterface: "en0", identity: ["newWiFi"])
         model.setWindowVisible(true)
         #expect(model.widgetTraffic == nil)
-        f.counters = .init(received: 40, sent: 50, uptime: 104)
+        f.counters = .init(interfaceIndex: 1, received: 40, sent: 50, uptime: 104)
         model.sampleTraffic(interface: "en0")
         model.setWindowVisible(false)
         #expect(model.widgetTraffic != nil)
         model.trafficMode = .off
         #expect(model.widgetTraffic == nil)
         model.trafficMode = .always
-        f.counters = .init(received: 60, sent: 70, uptime: 106)
+        f.counters = .init(interfaceIndex: 1, received: 60, sent: 70, uptime: 106)
         model.sampleTraffic(interface: "en0")
         #expect(model.widgetTraffic != nil)
         model.setSleeping(true)

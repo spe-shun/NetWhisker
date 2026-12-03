@@ -126,7 +126,7 @@ public final class NetworkDashboardModel {
 
     public convenience init(defaults: UserDefaults = .standard) {
         self.init(defaults: defaults, readPath: SystemNetworkDashboard.readPath,
-                  readCounters: SystemNetworkDashboard.counters, request: HTTPQualityProbe.check,
+                  readCounters: InterfaceTrafficReader().counters, request: HTTPQualityProbe.check,
                   makeObserver: { NetworkConfigurationMonitor(onChange: $0) }, now: Date.init)
     }
 
@@ -367,7 +367,7 @@ public final class NetworkDashboardModel {
         guard wantsPath, wantsTraffic, interface == path?.trafficInterface else { return }
         let current = readCounters(interface)
         defer { previousCounters = current }
-        guard let current, let previous = previousCounters,
+        guard let current, let previous = previousCounters, current.interfaceIndex == previous.interfaceIndex,
               current.received >= previous.received, current.sent >= previous.sent,
               current.uptime > previous.uptime, current.uptime - previous.uptime <= 15 else {
             traffic = nil

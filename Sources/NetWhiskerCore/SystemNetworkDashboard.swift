@@ -18,6 +18,7 @@ struct DashboardNetworkPath: Equatable {
 }
 
 struct TrafficCounters: Equatable {
+    let interfaceIndex: UInt32
     let received: UInt64
     let sent: UInt64
     let uptime: TimeInterval
@@ -82,31 +83,51 @@ enum SystemNetworkDashboard {
         var seen = Set<String>()
         return strings.filter { seen.insert($0).inserted }
     }
+}
 
-    static func counters(interface: String) -> TrafficCounters? {
-        let index = if_nametoindex(interface)
-        guard index != 0 else { return nil }
-        var mib: [Int32] = [CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, Int32(bitPattern: index)]
-        var length = 0
-        guard sysctl(&mib, 6, nil, &length, nil, 0) == 0, length > 0 else { return nil }
-        var bytes = [UInt8](repeating: 0, count: length)
-        return bytes.withUnsafeMutableBytes { raw -> TrafficCounters? in
-            guard sysctl(&mib, 6, raw.baseAddress, &length, nil, 0) == 0 else { return nil }
-            var offset = 0
-            while offset + 4 <= length {
-                let size = Int(raw.loadUnaligned(fromByteOffset: offset, as: UInt16.self))
-                guard size >= 4, size <= length - offset else { break }
-                if raw[offset + 3] == RTM_IFINFO2, size >= MemoryLayout<if_msghdr2>.size {
-                    let message = raw.loadUnaligned(fromByteOffset: offset, as: if_msghdr2.self)
-                    if message.ifm_index == index {
-                        return TrafficCounters(received: message.ifm_data.ifi_ibytes, sent: message.ifm_data.ifi_obytes,
-                                               uptime: ProcessInfo.processInfo.systemUptime)
-                    }
-                }
-                offset += size
-            }
+// Owned by one dashboard. The index is stable while that interface stays attached.
+@MainActor
+final class InterfaceTrafficReader {
+    private let indexForName: (String) -> UInt32
+    private let readData: (UInt32) -> ifmibdata?
+    private var cachedInterface: (name: String, index: UInt32)?
+
+    init(indexForName: @escaping (String) -> UInt32 = { if_nametoindex($0) },
+         readData: @escaping (UInt32) -> ifmibdata? = InterfaceTrafficReader.interfaceData) {
+        self.indexForName = indexForName
+        self.readData = readData
+    }
+
+    func counters(interface: String) -> TrafficCounters? {
+        if let cachedInterface, cachedInterface.name == interface,
+           let sample = sample(interface: interface, index: cachedInterface.index) {
+            return sample
+        }
+        cachedInterface = nil
+        let index = indexForName(interface)
+        guard index != 0, let sample = sample(interface: interface, index: index) else { return nil }
+        cachedInterface = (interface, index)
+        return sample
+    }
+
+    private func sample(interface: String, index: UInt32) -> TrafficCounters? {
+        guard var record = readData(index),
+              withUnsafeBytes(of: &record.ifmd_name, { $0.prefix { $0 != 0 }.elementsEqual(interface.utf8) }) else {
             return nil
         }
+        return TrafficCounters(interfaceIndex: index, received: record.ifmd_data.ifi_ibytes,
+                               sent: record.ifmd_data.ifi_obytes, uptime: ProcessInfo.processInfo.systemUptime)
+    }
+
+    // IFDATA_GENERAL exports the 64-bit counters. NET_RT_IFLIST2 rounds and narrows
+    // the same fields for non-platform binaries on macOS 26.
+    nonisolated private static func interfaceData(index: UInt32) -> ifmibdata? {
+        var mib: [Int32] = [CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFDATA, Int32(bitPattern: index), IFDATA_GENERAL]
+        var record = ifmibdata()
+        var length = MemoryLayout<ifmibdata>.size
+        guard sysctl(&mib, UInt32(mib.count), &record, &length, nil, 0) == 0,
+              length == MemoryLayout<ifmibdata>.size else { return nil }
+        return record
     }
 }
 

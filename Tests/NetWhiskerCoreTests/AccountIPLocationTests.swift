@@ -26,6 +26,31 @@ struct AccountIPLocationTests {
         let service = SystemIPLocationService(credentials: AccountCredentials(primary: "synthetic-key"), client: AccountFixtureClient(response: response), defaults: nil)
         #expect(try await service.locate(ip: "8.8.8.8").status == .available)
     }
+    @Test func runningServicePicksUpSavedReplacedAndRemovedFileCredentials() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("NetWhisker.accounts." + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = LocationCredentialStore(directory: directory)
+        let client = AccountFixtureClient(response: proxycheckResponse)
+        let fallback = AccountFallback()
+        let service = SystemIPLocationService(credentials: store, client: client, defaults: nil, unauthenticated: fallback)
+        for (index, key) in ["fixture-first", "fixture-second"].enumerated() {
+            try store.setCredential(key, for: .proxycheck)
+            #expect(await client.calls == index)
+            #expect(await fallback.calls == 0)
+            #expect(try await service.locate(ip: "8.8.8.8").status == .available)
+            #expect(await client.calls == index + 1)
+            let url = try #require(await client.requests.last?.url)
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+            #expect(items?.first(where: { $0.name == "key" })?.value == key)
+        }
+        try store.setCredential(nil, for: .proxycheck)
+        #expect(await client.calls == 2)
+        #expect(await fallback.calls == 0)
+        #expect(try await service.locate(ip: "8.8.8.8").text == "test fallback")
+        #expect(await client.calls == 2)
+        #expect(await fallback.calls == 1)
+    }
+
     @Test func noCredentialsUsesDBIPButReadErrorsDoNot() async throws {
         let fallback = AccountFallback()
         let client = AccountFixtureClient(response: proxycheckResponse)
@@ -34,7 +59,7 @@ struct AccountIPLocationTests {
         let denied = SystemIPLocationService(credentials: AccountCredentials(denied: true), client: client, defaults: nil, unauthenticated: fallback)
         let result = try await denied.locate(ip: "8.8.8.8")
         #expect(result.status == .failed)
-        #expect(result.text.contains("当前版本重新导入"))
+        #expect(result.text.contains("本机 IP 归属地凭据文件"))
         #expect(await fallback.calls == 1)
         #expect(await client.calls == 0)
     }
@@ -56,6 +81,30 @@ struct AccountIPLocationTests {
         #expect(!result.text.contains("synthetic-secret"))
         #expect(await fallback.calls == 0)
     }
+    @Test func rejectedAccountsPointToSettingsWithoutQuotingRemoteDetails() async throws {
+        for provider in LocationAccountProvider.allCases {
+            for statusCode in [200, 401, 403] {
+                let response = GeoHTTPResponse(status: statusCode, data: Data(#"{"status":"denied","error":"invalid token synthetic-secret at https://example.test"}"#.utf8))
+                let client = AccountFixtureClient(response: response)
+                let account = provider == .proxycheck ? AccountCredentials(primary: "synthetic-secret") : AccountCredentials(secondary: "synthetic-secret")
+                let service = SystemIPLocationService(credentials: account, client: client, defaults: nil)
+                let result = try await service.locate(ip: "8.8.8.8")
+                #expect(result.status == .failed)
+                #expect(result.text.contains(provider.displayName))
+                #expect(result.text.contains("设置 → IP 归属地"))
+                #expect(!result.text.contains("synthetic-secret") && !result.text.contains("https:"))
+            }
+        }
+    }
+
+    @Test func deniedAccountWithExplicitQuotaErrorRemainsRateLimited() async throws {
+        let client = AccountFixtureClient(response: .init(status: 403, data: Data(#"{"error":{"title":"Rate limit exceeded","message":"synthetic-secret"}}"#.utf8)))
+        let service = SystemIPLocationService(credentials: AccountCredentials(secondary: "synthetic-secret"), client: client, defaults: nil)
+        let result = try await service.locate(ip: "8.8.8.8")
+        #expect(result.status == .rateLimited)
+        #expect(!result.text.contains("synthetic-secret"))
+    }
+
     @Test func transportErrorsNeverRevealAuthenticatedURL() async throws {
         let client = AccountFixtureClient(response: proxycheckResponse, fail: true)
         let service = SystemIPLocationService(credentials: AccountCredentials(primary: "synthetic-secret"), client: client, defaults: nil)

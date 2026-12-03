@@ -36,9 +36,9 @@ struct DNSPanel: View {
                     .disabled(model.isLoadingConfiguration || model.isWriting)
                     .help("刷新配置").accessibilityLabel("刷新配置")
                     Button { menuNavigation.showsSettings = true } label: {
-                        Image(systemName: "slider.horizontal.3").frame(width: 24, height: 24)
+                        Image(systemName: "key").frame(width: 24, height: 24)
                     }
-                    .help("控制台设置").accessibilityLabel("控制台设置")
+                    .help("IP 归属地设置").accessibilityLabel("IP 归属地设置").accessibilityIdentifier("location-settings")
                 }
                 .buttonStyle(.plain)
                 .padding(.horizontal, 16).padding(.vertical, 9)

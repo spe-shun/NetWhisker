@@ -7,6 +7,7 @@ struct MenuConsole: View {
     @Bindable var dashboard: NetworkDashboardModel
     @Bindable var navigation: PanelNavigation
     let login: LoginItemSettings
+    let locationCredentials: LocationCredentialSettings
     let size: CGSize
     let openMain: () -> Void
     let close: () -> Void
@@ -132,8 +133,8 @@ struct MenuConsole: View {
             Button { navigation.showsSettings = false } label: {
                 Label("设置", systemImage: "chevron.left")
             }.buttonStyle(.plain).font(.headline).padding(16)
-            Form {
-                Section {
+            SettingsView(settings: login, credentials: locationCredentials) {
+                Section("模块") {
                     Toggle("网络环境", isOn: $dashboard.environmentEnabled)
                     Picker("实时网速", selection: $dashboard.trafficMode) {
                         Text("关闭").tag(TrafficSamplingMode.off)
@@ -145,8 +146,7 @@ struct MenuConsole: View {
                         .help(dashboard.qualityTarget.isEmpty ? "请先在主窗口的“目标可用性”页面保存 HTTPS 检测地址" : dashboard.qualityTarget)
                     Toggle("DNS 工具", isOn: $model.dnsEnabled).disabled(model.isWriting)
                 }
-                Section { LoginItemControls(settings: login) }
-            }.formStyle(.grouped).toggleStyle(.switch).scrollContentBackground(.hidden)
+            }
         }
         .onExitCommand { navigation.showsSettings = false }
     }

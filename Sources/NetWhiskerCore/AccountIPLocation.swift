@@ -12,6 +12,7 @@ public final class URLSessionAccountGeoHTTPClient: NSObject, AccountGeoHTTPClien
         configuration.timeoutIntervalForRequest = 6
         configuration.timeoutIntervalForResource = 8
         configuration.httpShouldSetCookies = false
+        configuration.urlCredentialStorage = nil
         configuration.waitsForConnectivity = false
         let session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
@@ -27,7 +28,7 @@ public final class URLSessionAccountGeoHTTPClient: NSObject, AccountGeoHTTPClien
 }
 
 /// Chooses the user's existing city-level provider, with optional country-only fallback.
-/// Missing credentials may use DB-IP; a keychain access failure must remain visible.
+/// Missing credentials use DB-IP. Unreadable account settings are reported to the user.
 public struct SystemIPLocationService: IPLocating, Sendable {
     private let credentials: any LocationCredentialProviding
     private let proxycheck: AccountLocationService
@@ -46,7 +47,7 @@ public struct SystemIPLocationService: IPLocating, Sendable {
         guard address.isPublic else { return .init(text: address.nonPublicReason ?? "非公网地址", status: .notPublic) }
         let primary: String?
         do { primary = try credentials.credential(for: .proxycheck) }
-        catch { return .init(text: "proxycheck.io 凭据不可读取，请使用当前版本重新导入。", status: .failed) }
+        catch { return .init(text: "proxycheck.io 凭据不可读取，请检查本机 IP 归属地凭据文件。", status: .failed) }
         var primaryResult: IPLocationResult?
         if let primary {
             let result = try await proxycheck.locate(ip: address.value, token: primary)
@@ -56,7 +57,7 @@ public struct SystemIPLocationService: IPLocating, Sendable {
         try Task.checkCancellation()
         let secondary: String?
         do { secondary = try credentials.credential(for: .ipinfo) }
-        catch { return .init(text: "IPinfo Lite 凭据不可读取，请使用当前版本重新导入。", status: .failed) }
+        catch { return .init(text: "IPinfo Lite 凭据不可读取，请检查本机 IP 归属地凭据文件。", status: .failed) }
         if let secondary {
             let result = try await ipinfo.locate(ip: address.value, token: secondary)
             if result.status == .available || primaryResult == nil { return result }
@@ -141,8 +142,16 @@ private actor AccountLocationService {
             let response = try await client.fetch(request)
             try Task.checkCancellation()
             let body = (try? JSONSerialization.jsonObject(with: response.data)) as? [String: Any]
-            let rawError = [body?["message"], body?["error"], body?["reason"]].compactMap { $0 as? String }.joined(separator: " ").lowercased()
-            let limited = response.status == 429 || ((body?["status"] as? String) != "ok" && (body?["status"] as? String) != "warning" && ["blocked", "limit", "exhausted"].contains(where: rawError.contains))
+            let nestedError = body?["error"] as? [String: Any]
+            let rawError = [body?["message"], body?["error"], body?["reason"], body?["code"],
+                            nestedError?["title"], nestedError?["message"], nestedError?["code"]]
+                .compactMap { $0 as? String }.joined(separator: " ").lowercased()
+            let rejected = !["ok", "warning"].contains(body?["status"] as? String ?? "")
+            let credentialRejected = response.status == 401 || response.status == 403
+            let mentionsKey = rawError.contains("key") || rawError.contains("token")
+            let invalidKey = mentionsKey && ["invalid", "not valid", "revoked", "expired", "disabled", "blocked", "unauthorized"].contains(where: rawError.contains)
+            let quotaReached = ["rate limit", "rate_limit", "quota", "daily limit", "query limit", "request limit", "limit exceeded", "exhausted", "too many requests"].contains(where: rawError.contains)
+            let limited = response.status == 429 || (rejected && (quotaReached || (!credentialRejected && !invalidKey && rawError.contains("blocked"))))
             if limited {
                 let text = "\(provider.displayName) 已限流，请稍后重试"
                 let created = now()
@@ -150,6 +159,10 @@ private actor AccountLocationService {
                 limits = limits.filter { now() < min($0.value.until, $0.value.created.addingTimeInterval(86_400)) }
                 if let data = try? JSONEncoder().encode(limits) { persistence.set(data, forKey: limitsKey) }
                 return .init(text: text, status: .rateLimited)
+            }
+            if credentialRejected || (rejected && invalidKey) {
+                let detail = credentialRejected ? "拒绝请求（HTTP \(response.status)）" : "未接受此凭据"
+                return .init(text: "\(provider.displayName) \(detail)，请在「设置 → IP 归属地」检查该服务的密钥和权限。", status: .failed)
             }
             guard (200..<300).contains(response.status) else {
                 return .init(text: "\(provider.displayName) 请求失败（HTTP \(response.status)）", status: .failed)

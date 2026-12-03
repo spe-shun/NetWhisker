@@ -1,5 +1,4 @@
 import Foundation
-import Security
 import Testing
 @testable import NetWhiskerCore
 
@@ -97,36 +96,4 @@ struct LegacyInstallationMigrationTests {
         #expect(try String(contentsOf: new.appendingPathComponent(f.icon("a")), encoding: .utf8) == "test")
     }
 
-    @Test func credentialMigrationRetriesAndRespectsReplacementAndDeletion() throws {
-        let f = Installation()
-        defer { f.clean() }
-        var entries = [LocationCredentialStore.legacyService: "synthetic-old"]
-        func read(_ service: String) throws -> String? { entries[service] }
-        let retained = try LocationCredentialStore.migratedCredential(for: .ipinfo, defaults: f.newPrefs,
-            read: read, insert: { _ in errSecInteractionNotAllowed })
-        #expect(retained == "synthetic-old")
-        let current = try LocationCredentialStore.migratedCredential(for: .ipinfo, defaults: f.newPrefs,
-            read: read, insert: { _ in
-                entries[LocationCredentialStore.service] = "synthetic-new"
-                return errSecDuplicateItem
-            })
-        #expect(current == "synthetic-new")
-        entries[LocationCredentialStore.service] = nil
-        let deleted = try LocationCredentialStore.migratedCredential(for: .ipinfo, defaults: f.newPrefs,
-            read: read, insert: { _ in Issue.record("Resurrected deleted credential"); return errSecSuccess })
-        #expect(deleted == nil)
-    }
-
-    @Test func deniedKeychainFailsWithoutLoggingOrFallbackToAnotherCredential() throws {
-        let f = Installation()
-        defer { f.clean() }
-        var attempted: [String] = []
-        #expect(throws: CocoaError.self) {
-            try LocationCredentialStore.migratedCredential(for: .proxycheck, defaults: f.newPrefs, read: { service in
-                attempted.append(service)
-                throw CocoaError(.fileReadNoPermission)
-            }, insert: { _ in Issue.record("Unexpected write"); return errSecSuccess })
-        }
-        #expect(attempted == [LocationCredentialStore.service])
-    }
 }

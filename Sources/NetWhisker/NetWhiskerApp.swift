@@ -9,22 +9,11 @@ extension Notification.Name {
 @main
 @MainActor enum NetWhiskerApp {
     static func main() {
-        LegacyInstallationMigration.prepare()
-        let arguments = ProcessInfo.processInfo.arguments
-        if let index = arguments.firstIndex(of: "--import-location-credentials") {
-            guard arguments.indices.contains(index + 1) else {
-                FileHandle.standardError.write(Data("缺少归属地配置文件路径。\n".utf8))
-                exit(1)
-            }
-            do {
-                let providers = try LocationCredentialStore.importRuntimeConfiguration(at: URL(fileURLWithPath: arguments[index + 1]))
-                print("已导入：" + providers.joined(separator: "、"))
-            } catch {
-                FileHandle.standardError.write(Data("归属地凭据导入失败，请检查指定文件和钥匙串访问权限。\n".utf8))
-                exit(1)
-            }
-            return
+        if CommandLine.arguments.contains("--import-location-credentials") {
+            FileHandle.standardError.write(Data("请在 NetWhisker 的「设置 → IP 归属地」中填写密钥。\n".utf8))
+            exit(1)
         }
+        LegacyInstallationMigration.prepare()
         let application = NSApplication.shared
         let delegate = AppDelegate()
         application.delegate = delegate
@@ -38,6 +27,7 @@ extension Notification.Name {
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let model = AppModel(iconLoader: SiteIconLoader.shared, moduleDefaults: .standard)
     private let loginItemSettings = LoginItemSettings()
+    private let locationCredentials = LocationCredentialSettings()
     private let navigation = PanelNavigation()
     private let dashboard = NetworkDashboardModel()
     private let managementNavigation = ManagementNavigation()
@@ -126,7 +116,8 @@ extension Notification.Name {
         NSApp.setActivationPolicy(.regular)
         if managementWindow == nil {
             let root = NetworkManagementView(model: model, dashboard: dashboard,
-                                             loginItemSettings: loginItemSettings, navigation: managementNavigation)
+                                             loginItemSettings: loginItemSettings, navigation: managementNavigation,
+                                             locationCredentials: locationCredentials)
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 940, height: 620),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                   backing: .buffered, defer: false)
@@ -282,7 +273,7 @@ extension Notification.Name {
 
     private func currentPanelFrame() -> CGRect? {
         let size: CGSize
-        if navigation.showsSettings { size = CGSize(width: 394, height: 356) }
+        if navigation.showsSettings { size = CGSize(width: 394, height: 482) }
         else if navigation.showsDNSDetails && model.dnsEnabled { size = CGSize(width: 480, height: 560) }
         else {
             size = CGSize(width: 372, height: MenuConsole.homeHeight(model: model, dashboard: dashboard))
@@ -291,7 +282,8 @@ extension Notification.Name {
     }
 
     private func makeConsole(size: CGSize) -> MenuConsole {
-        MenuConsole(model: model, dashboard: dashboard, navigation: navigation, login: loginItemSettings, size: size,
+        MenuConsole(model: model, dashboard: dashboard, navigation: navigation, login: loginItemSettings,
+                    locationCredentials: locationCredentials, size: size,
                     openMain: { [weak self] in self?.showManagement() }, close: { [weak self] in self?.closePanel() },
                     resize: { [weak self] in
                         guard let self, let frame = self.currentPanelFrame(), self.panel?.isVisible == true else { return }

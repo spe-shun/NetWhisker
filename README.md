@@ -8,7 +8,7 @@ NetWhisker 是一款 macOS 26 原生网络监控应用。打开主窗口可以�
 
 在 [Releases](https://github.com/spe-shun/NetWhisker/releases) 下载 `NetWhisker.dmg`，打开后将应用拖入「应用程序」，从 Finder 启动。应用和 WidgetKit 扩展均包含 Apple Silicon 和 Intel 架构。本机发布包使用临时签名，尚未经过 Apple 公证。
 
-从 DNS Viewer 升级时，先退出旧应用，再打开 NetWhisker。首次启动会导入已有域名、查询结果、监控设置及网站图标。同名新设置优先。使用过归属地账号的用户可在手动查询时沿用旧凭据，遇到系统钥匙串权限提示时，可按下文为新的应用签名重新导入。需要登录时启动，可在新应用「通用设置」中开启。
+从 DNS Viewer 升级时，先退出旧应用，再打开 NetWhisker。首次启动会导入已有域名、查询结果、监控设置及网站图标。同名新设置优先。使用过旧版归属地账号的用户需在新设置中手动填写一次。需要登录时启动，可在新应用「通用设置」中开启。
 
 ## 监控
 
@@ -54,9 +54,9 @@ python3 scripts/sample-performance.py --pid 12345 --duration 60 --interval 1 \
 
 域名、查询结果和设置保存在 NetWhisker 的本机偏好中。网站图标在用户添加或更改域名时获取一次，之后仅在明确点击「重新获取图标」时更新。桌面扩展只读专用快照域。应用使用 Swift、AppKit、SwiftUI、Charts、SystemConfiguration 和 WidgetKit，无第三方运行时依赖。
 
-手动查询公网 IP 归属地时，优先使用 Proxycheck 或 IPinfo 账号，无账号时使用 DB-IP Free。私网、回环及保留地址在本机分类。已有兼容配置的用户可用已安装的可执行文件导入归属地账号，只需传配置文件路径。应用只读取 `mihomoProbe.proxycheckKey` 和 `mihomoProbe.ipinfoToken`，导入后回读校验，凭据保存在系统钥匙串。
+DNS 解析和切换无需账号。手动查询公网 IP 归属地时，未填写密钥会使用 DB-IP Free。私网、回环及保留地址在本机分类。需要使用自己的账号时，在主窗口的「通用设置 → IP 归属地」填写并保存，可随时替换或移除。主窗口和菜单栏的 DNS 工具页都可点击钥匙图标直达设置。两项均配置时优先使用 proxycheck.io，查询未取得结果时再尝试 IPinfo Lite。
 
-```bash
-/Applications/NetWhisker.app/Contents/MacOS/NetWhisker \
-  --import-location-credentials /path/to/config.local.json
-```
+- **proxycheck.io** 提供国家、地区和城市信息。在官网用邮箱注册，然后从 Dashboard 复制 API Key。[申请 API Key](https://proxycheck.io/pricing/) · [打开 Dashboard](https://proxycheck.io/dashboard/)
+- **IPinfo Lite** 提供国家级归属地。注册账号后，从 Lite 控制台复制 Access Token。[注册 IPinfo](https://ipinfo.io/signup) · [打开 Lite 控制台](https://ipinfo.io/dashboard/lite)
+
+密钥以明文存放在当前 Mac 用户的 `~/Library/Application Support/com.speshun.netwhisker/credentials/locations.json` 中，目录权限为 `0700`、文件权限为 `0600`。打开设置和保存密钥均不会向服务商发送请求。升级后，NetWhisker 不再访问系统钥匙串中的旧密钥。

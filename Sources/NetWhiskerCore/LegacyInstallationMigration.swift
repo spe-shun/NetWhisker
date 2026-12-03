@@ -34,7 +34,7 @@ public enum LegacyInstallationMigration {
         let defaults = try destinationDefaults(for: newDomain)
         if defaults.bool(forKey: preferencesDone) && defaults.bool(forKey: iconsDone) { return }
 
-        // A command-line import and a GUI launch can run at the same time.
+        // Concurrent launches share one preferences and icon migration.
         let lockURL = FileManager.default.temporaryDirectory.appendingPathComponent(newDomain + ".migration.lock")
         let fd = open(lockURL.path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR)
         guard fd >= 0 else { throw POSIXError(.EIO) }

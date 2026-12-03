@@ -53,6 +53,7 @@ struct NetworkManagementView: View {
     @Bindable var dashboard: NetworkDashboardModel
     let loginItemSettings: LoginItemSettings
     @Bindable var navigation: ManagementNavigation
+    let locationCredentials: LocationCredentialSettings
 
     var body: some View {
         NavigationSplitView {
@@ -85,13 +86,19 @@ struct NetworkManagementView: View {
                             Button("管理模块", systemImage: "slider.horizontal.3") { navigation.selection = .modules }
                                 .help("管理网络模块")
                         }
-                    } else if navigation.selection == .dns && model.dnsEnabled {
+                    } else if navigation.selection == .dns {
                         ToolbarItem(placement: .primaryAction) {
-                            Button("刷新配置", systemImage: "arrow.clockwise") {
-                                Task { await model.refreshConfiguration() }
+                            Button("IP 归属地设置", systemImage: "key") { navigation.selection = .settings }
+                                .help("配置 IP 归属地账号").accessibilityIdentifier("location-settings")
+                        }
+                        if model.dnsEnabled {
+                            ToolbarItem(placement: .primaryAction) {
+                                Button("刷新配置", systemImage: "arrow.clockwise") {
+                                    Task { await model.refreshConfiguration() }
+                                }
+                                .disabled(model.isLoadingConfiguration || model.isWriting)
+                                .help("重新读取系统 DNS 配置")
                             }
-                            .disabled(model.isLoadingConfiguration || model.isWriting)
-                            .help("重新读取系统 DNS 配置")
                         }
                     }
                 }
@@ -129,7 +136,7 @@ struct NetworkManagementView: View {
         case .modules:
             modulesPage
         case .settings:
-            SettingsView(settings: loginItemSettings)
+            SettingsView(settings: loginItemSettings, credentials: locationCredentials) { EmptyView() }
                 .task { await loginItemSettings.refresh() }
         }
     }

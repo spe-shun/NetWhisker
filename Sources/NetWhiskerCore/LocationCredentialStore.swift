@@ -1,152 +1,108 @@
+import Darwin
 import Foundation
-import Security
-import LocalAuthentication
 
 public enum LocationAccountProvider: String, Sendable, CaseIterable {
     case proxycheck, ipinfo
     public var displayName: String { self == .proxycheck ? "proxycheck.io" : "IPinfo Lite" }
-    var environmentKey: String { self == .proxycheck ? "PROXYCHECK_API_KEY" : "IPINFO_TOKEN" }
-    var account: String { self == .proxycheck ? "proxycheck-key" : "ipinfo-token" }
-    var configurationKey: String { self == .proxycheck ? "proxycheckKey" : "ipinfoToken" }
 }
 
 public protocol LocationCredentialProviding: Sendable {
     func credential(for provider: LocationAccountProvider) throws -> String?
 }
 
-public struct LocationCredentialStore: LocationCredentialProviding {
-    public static let service = "com.speshun.netwhisker.ip-location"
-    static let legacyService = "com.speshun.dns-viewer.ip-location"
-    public enum Presence: Sendable, Equatable { case present, missing, inaccessible(OSStatus) }
-    public init() {}
+public protocol LocationCredentialManaging: LocationCredentialProviding {
+    func setCredential(_ value: String?, for provider: LocationAccountProvider) throws
+}
 
-    /// Called only during a user-triggered lookup, never when opening the panel.
+public struct LocationCredentialStore: LocationCredentialManaging {
+    private let directory: URL
+    private static let filename = "locations.json"
+    private static let readFailure = QueryFailure("无法读取本机 IP 归属地凭据文件，请检查文件格式与访问权限。")
+    private static let writeFailure = QueryFailure("无法保存本机 IP 归属地凭据，请检查文件访问权限。")
+
+    public init(directory: URL = URL.applicationSupportDirectory.appending(path: "com.speshun.netwhisker/credentials", directoryHint: .isDirectory)) {
+        self.directory = directory
+    }
+
     public func credential(for provider: LocationAccountProvider) throws -> String? {
-        if let value = ProcessInfo.processInfo.environment[provider.environmentKey], !value.isEmpty {
-            return try Self.validated(value, provider: provider)
+        guard let fd = try openDirectory(create: false) else { return nil }
+        defer { close(fd) }
+        let accounts = try readAccounts(in: fd)
+        return try Self.validated(accounts[provider.rawValue], for: provider)
+    }
+
+    public func setCredential(_ value: String?, for provider: LocationAccountProvider) throws {
+        let credential = try Self.validated(value, for: provider)
+        guard let fd = try openDirectory(create: credential != nil) else { return }
+        defer { close(fd) }
+
+        // Lock the stable directory inode. The JSON inode changes with each atomic replacement.
+        guard flock(fd, LOCK_EX) == 0 else { throw Self.writeFailure }
+        var accounts = try readAccounts(in: fd)
+        guard accounts[provider.rawValue] != credential else { return }
+        accounts[provider.rawValue] = credential
+        if accounts.isEmpty {
+            guard unlinkat(fd, Self.filename, 0) == 0 || errno == ENOENT else { throw Self.writeFailure }
+            return
         }
-        return try Self.migratedCredential(for: provider, defaults: .standard,
-            read: { try Self.storedCredential(for: provider, in: $0) },
-            insert: { Self.add($0, for: provider) })
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(accounts)
+        try write(data, in: fd)
     }
 
-    static func migratedCredential(for provider: LocationAccountProvider, defaults: UserDefaults,
-                                   read: (String) throws -> String?, insert: (String) -> OSStatus) throws -> String? {
-        let marker = migrationKey(provider)
-        if let current = try read(service) {
-            if !defaults.bool(forKey: marker) { defaults.set(true, forKey: marker) }
-            return current
+    private func openDirectory(create: Bool) throws -> Int32? {
+        if create {
+            try FileManager.default.createDirectory(at: directory.deletingLastPathComponent(), withIntermediateDirectories: true)
+            guard mkdir(directory.path, 0o700) == 0 || errno == EEXIST else { throw Self.writeFailure }
         }
-        guard !defaults.bool(forKey: marker), let legacy = try read(legacyService) else { return nil }
-        // A racing explicit import wins. An unavailable destination can be retried on the next lookup.
-        let status = insert(legacy)
-        if status == errSecSuccess || status == errSecDuplicateItem, let saved = try read(service) {
-            defaults.set(true, forKey: marker)
-            return saved
+        let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        if fd < 0 && errno == ENOENT && !create { return nil }
+        guard fd >= 0 else { throw create ? Self.writeFailure : Self.readFailure }
+        var attributes = stat()
+        guard fstat(fd, &attributes) == 0, attributes.st_uid == geteuid(),
+              attributes.st_mode & 0o777 == 0o700 || (create && fchmod(fd, 0o700) == 0) else {
+            close(fd)
+            throw create ? Self.writeFailure : Self.readFailure
         }
-        return legacy
+        return fd
     }
 
-    private static func migrationKey(_ provider: LocationAccountProvider) -> String {
-        "migration.dnsViewer.credential." + provider.rawValue
+    private func readAccounts(in directoryFD: Int32) throws -> [String: String] {
+        let fd = openat(directoryFD, Self.filename, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        if fd < 0 && errno == ENOENT { return [:] }
+        guard fd >= 0 else { throw Self.readFailure }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var attributes = stat()
+        guard fstat(fd, &attributes) == 0, attributes.st_uid == geteuid(),
+              attributes.st_mode & S_IFMT == S_IFREG, attributes.st_mode & 0o077 == 0 else { throw Self.readFailure }
+        // Even maximally escaped keys for both providers fit within this bound.
+        let limit = 32 * 1024
+        guard let data = try? handle.read(upToCount: limit + 1), data.count <= limit,
+              let accounts = try? JSONDecoder().decode([String: String].self, from: data) else { throw Self.readFailure }
+        return accounts
     }
 
-    private static func add(_ value: String, for provider: LocationAccountProvider) -> OSStatus {
-        var attributes = query(provider)
-        attributes[kSecUseAuthenticationContext as String] = silentAuthenticationContext()
-        attributes[kSecValueData as String] = Data(value.utf8)
-        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        return SecItemAdd(attributes as CFDictionary, nil)
-    }
-
-    private static func storedCredential(for provider: LocationAccountProvider, in service: String) throws -> String? {
-        var query = Self.query(provider, service: service)
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        // This non-sandboxed app uses the login keychain. Refuse an ACL authorization UI:
-        // ad-hoc rebuilds must explicitly reimport from the newly signed application.
-        query[kSecUseAuthenticationContext as String] = silentAuthenticationContext()
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = item as? Data, let value = String(data: data, encoding: .utf8) else {
-            throw QueryFailure("\(provider.displayName) 钥匙串访问受限，请使用当前构建重新导入归属地账号（\(status)）")
-        }
-        return try Self.validated(value, provider: provider)
-    }
-
-    /// Imports only the two authorized location credentials; never returns or logs their contents.
-    public static func importRuntimeConfiguration(at url: URL) throws -> [String] {
-        let object: [String: Any]
+    private func write(_ data: Data, in directoryFD: Int32) throws {
+        let staging = ".locations-" + UUID().uuidString
+        let fd = openat(directoryFD, staging, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw Self.writeFailure }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { unlinkat(directoryFD, staging, 0) }
+        guard fchmod(fd, 0o600) == 0 else { throw Self.writeFailure }
         do {
-            guard let parsed = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] else { throw QueryFailure("配置格式无效") }
-            object = parsed
-        } catch { throw QueryFailure("无法读取归属地账号配置") }
-        guard let configuration = object["mihomoProbe"] as? [String: Any] else { throw QueryFailure("配置中没有 mihomoProbe") }
-        // Validate both before writing either, keeping malformed config from causing partial imports.
-        let credentials = try LocationAccountProvider.allCases.compactMap { provider -> (LocationAccountProvider, String)? in
-            guard let rawValue = configuration[provider.configurationKey] else { return nil }
-            guard let value = rawValue as? String else { throw QueryFailure("\(provider.displayName) 凭据格式无效") }
-            if value.isEmpty { return nil }
-            return (provider, try validated(value, provider: provider))
-        }
-        guard !credentials.isEmpty else { throw QueryFailure("配置中没有可导入的 IP 归属地账号") }
-        var imported: [String] = []
-        for (provider, value) in credentials {
-            if (try? storedCredential(for: provider, in: service)) == value {
-                UserDefaults.standard.set(true, forKey: migrationKey(provider))
-                imported.append(provider.displayName)
-                continue
-            }
-            var status = add(value, for: provider)
-            if status == errSecDuplicateItem {
-                // This explicit command holds a validated source. Recreate only the new
-                // service's named item so it receives an ACL for this signed executable.
-                var existing = query(provider)
-                existing[kSecUseAuthenticationContext as String] = silentAuthenticationContext()
-                let deletion = SecItemDelete(existing as CFDictionary)
-                guard deletion == errSecSuccess || deletion == errSecItemNotFound else {
-                    throw QueryFailure("\(provider.displayName) 钥匙串条目更新失败（\(deletion)）")
-                }
-                status = add(value, for: provider)
-            }
-            guard status == errSecSuccess else { throw QueryFailure("\(provider.displayName) 钥匙串保存失败，请重新导入（\(status)）") }
-            // Verify access from this signed executable before claiming the import succeeded.
-            guard try storedCredential(for: provider, in: service) == value else {
-                throw QueryFailure("\(provider.displayName) 钥匙串回读失败，请重新导入")
-            }
-            UserDefaults.standard.set(true, forKey: migrationKey(provider))
-            imported.append(provider.displayName)
-        }
-        return imported
+            try handle.write(contentsOf: data)
+            try handle.synchronize()
+            try handle.close()
+        } catch { throw Self.writeFailure }
+        guard renameat(directoryFD, staging, directoryFD, Self.filename) == 0 else { throw Self.writeFailure }
     }
 
-    /// Checks item metadata without requesting a password or allowing an authorization prompt.
-    public static func presence() -> [String: Presence] {
-        Dictionary(uniqueKeysWithValues: LocationAccountProvider.allCases.map { provider in
-            var query = query(provider)
-            query[kSecReturnAttributes as String] = true
-            query[kSecMatchLimit as String] = kSecMatchLimitOne
-            query[kSecUseAuthenticationContext as String] = silentAuthenticationContext()
-            var item: CFTypeRef?
-            let status = SecItemCopyMatching(query as CFDictionary, &item)
-            let presence: Presence = status == errSecSuccess ? .present : status == errSecItemNotFound ? .missing : .inaccessible(status)
-            return (provider.displayName, presence)
-        })
-    }
-    private static func silentAuthenticationContext() -> LAContext {
-        let context = LAContext()
-        context.interactionNotAllowed = true
-        return context
-    }
-
-    private static func query(_ provider: LocationAccountProvider, service: String = Self.service) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: provider.account]
-    }
-    private static func validated(_ value: String, provider: LocationAccountProvider) throws -> String {
-        guard !value.isEmpty, value.utf8.count <= 2_000, value.utf8.allSatisfy({ (33...126).contains($0) }) else {
-            throw QueryFailure("\(provider.displayName) 凭据格式无效")
+    private static func validated(_ value: String?, for provider: LocationAccountProvider) throws -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        guard trimmed.utf8.count <= 2_000, trimmed.utf8.allSatisfy({ (33...126).contains($0) }) else {
+            throw QueryFailure("\(provider.displayName) 凭据格式无效。")
         }
-        return value
+        return trimmed
     }
 }

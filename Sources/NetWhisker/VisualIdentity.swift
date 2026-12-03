@@ -35,3 +35,17 @@ struct NetworkEmblem: View {
             .accessibilityHidden(true)
     }
 }
+
+struct MonitorSurface: View {
+    var accent: Color = .clear
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 16)
+            .fill(Color(nsColor: .controlBackgroundColor))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(LinearGradient(colors: [accent.opacity(0.10), .clear], startPoint: .topLeading, endPoint: .bottomTrailing))
+            }
+            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.primary.opacity(0.08), lineWidth: 1) }
+    }
+}

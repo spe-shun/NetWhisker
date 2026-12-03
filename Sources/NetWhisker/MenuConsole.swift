@@ -15,12 +15,10 @@ struct MenuConsole: View {
     var body: some View {
         Group {
             if navigation.showsDNSDetails && model.dnsEnabled {
-                DNSPanel(model: model, navigation: navigation, loginItemSettings: login,
-                         width: size.width, height: size.height, onClose: close,
-                         onOpenSettings: { navigation.showsSettings = true },
-                         onBack: { navigation.showsDNSDetails = false })
+                DNSPanel(model: model, menuNavigation: navigation, onClose: close)
                     .opacity(navigation.showsSettings ? 0 : 1)
                     .accessibilityHidden(navigation.showsSettings)
+                    .disabled(navigation.showsSettings)
                     .allowsHitTesting(!navigation.showsSettings)
                     .overlay {
                         if navigation.showsSettings { settings }

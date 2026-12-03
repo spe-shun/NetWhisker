@@ -53,7 +53,6 @@ struct NetworkManagementView: View {
     @Bindable var dashboard: NetworkDashboardModel
     let loginItemSettings: LoginItemSettings
     @Bindable var navigation: ManagementNavigation
-    @State private var domainNavigation = PanelNavigation()
 
     var body: some View {
         NavigationSplitView {
@@ -86,6 +85,14 @@ struct NetworkManagementView: View {
                             Button("管理模块", systemImage: "slider.horizontal.3") { navigation.selection = .modules }
                                 .help("管理网络模块")
                         }
+                    } else if navigation.selection == .dns && model.dnsEnabled {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button("刷新配置", systemImage: "arrow.clockwise") {
+                                Task { await model.refreshConfiguration() }
+                            }
+                            .disabled(model.isLoadingConfiguration || model.isWriting)
+                            .help("重新读取系统 DNS 配置")
+                        }
                     }
                 }
         }
@@ -116,13 +123,8 @@ struct NetworkManagementView: View {
             QualityPage(dashboard: dashboard)
         case .dns:
             if model.dnsEnabled {
-                GeometryReader { proxy in
-                    DNSPanel(model: model, navigation: domainNavigation, loginItemSettings: loginItemSettings,
-                             width: proxy.size.width, height: proxy.size.height, onClose: {},
-                             onOpenSettings: { navigation.selection = .settings }, isManagementWindow: true)
-                }
-                .frame(maxWidth: 770)
-                .onAppear { model.refreshPresentationDate() }
+                DNSPanel(model: model)
+                    .onAppear { model.refreshPresentationDate() }
             } else { disabledPage(.dns) { model.dnsEnabled = true } }
         case .modules:
             modulesPage
@@ -329,20 +331,6 @@ private struct OverviewView: View {
     private func statusLabel(_ text: String, symbol: String) -> some View {
         Label(text, systemImage: symbol).font(.callout).foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-private struct MonitorSurface: View {
-    var accent: Color = .clear
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: 16)
-            .fill(Color(nsColor: .controlBackgroundColor))
-            .overlay {
-                RoundedRectangle(cornerRadius: 16)
-                    .fill(LinearGradient(colors: [accent.opacity(0.10), .clear], startPoint: .topLeading, endPoint: .bottomTrailing))
-            }
-            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.primary.opacity(0.08), lineWidth: 1) }
     }
 }
 

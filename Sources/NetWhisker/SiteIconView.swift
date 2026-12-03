@@ -1,8 +1,7 @@
 import AppKit
 import SwiftUI
-import NetWhiskerCore
 
-/// Displays saved artwork only. Network acquisition belongs to the model's add/refresh actions.
+/// Renders only the artwork supplied by the model.
 struct SiteIconView: View {
     let domain: String?
     let png: Data?
@@ -11,17 +10,17 @@ struct SiteIconView: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 9).fill(Color(nsColor: .controlBackgroundColor))
             if let image, loadedPNG == png {
                 Image(nsImage: image).resizable().interpolation(.high)
-                    .scaledToFit().frame(width: 22, height: 22)
+                    .scaledToFit().frame(width: 21, height: 21)
             } else {
-                Image(systemName: "globe").font(.system(size: 18, weight: .regular))
-                    .foregroundStyle(.secondary)
+                Image(systemName: domain == nil ? "plus" : "globe")
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(WhiskerPalette.accent)
             }
         }
-        .frame(width: 32, height: 32)
-        .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(.primary.opacity(0.08), lineWidth: 0.5) }
+        .frame(width: 28, height: 28)
+        .background(WhiskerPalette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
         .accessibilityHidden(true)
         .onChange(of: png, initial: true) { _, data in
             loadedPNG = data

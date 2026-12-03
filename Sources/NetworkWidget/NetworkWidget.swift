@@ -45,7 +45,7 @@ private struct NetworkWidgetView: View {
     var body: some View {
         NetworkWidgetContent(entry: entry, family: family)
             .containerBackground(.background, for: .widget)
-            .widgetURL(URL(string: "dnsviewer://network"))
+            .widgetURL(URL(string: "netwhisker://network"))
     }
 }
 
@@ -53,20 +53,31 @@ private struct NetworkWidgetContent: View {
     let entry: NetworkEntry
     let family: WidgetFamily
     @Environment(\.widgetRenderingMode) private var renderingMode
+    @Environment(\.colorScheme) private var colorScheme
     private var small: Bool { family == .systemSmall }
+    private var accent: Color {
+        ink(colorScheme == .dark ? Color(red: 0.663, green: 0.957, blue: 0.784) : Color(red: 0.075, green: 0.360, blue: 0.300))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: small ? 5 : 9) {
             header
             if let snapshot = entry.snapshot {
-                if snapshot.trafficEnabled {
-                    Spacer(minLength: 0)
-                    traffic(snapshot)
-                }
-                if snapshot.qualityEnabled {
-                    if snapshot.trafficEnabled { Divider() }
-                    else { Spacer(minLength: 0) }
-                    quality(snapshot)
+                Spacer(minLength: 0)
+                if !small && snapshot.qualityEnabled {
+                    HStack(spacing: 12) {
+                        if snapshot.trafficEnabled {
+                            traffic(snapshot, stacked: true)
+                            Divider()
+                        }
+                        quality(snapshot)
+                    }
+                } else {
+                    if snapshot.trafficEnabled { traffic(snapshot, stacked: small) }
+                    if snapshot.qualityEnabled {
+                        if snapshot.trafficEnabled { Divider() }
+                        quality(snapshot)
+                    }
                 }
                 if !snapshot.environmentEnabled && !snapshot.trafficEnabled && !snapshot.qualityEnabled {
                     Text("监控模块已关闭").font(.callout).foregroundStyle(.secondary)
@@ -85,15 +96,11 @@ private struct NetworkWidgetContent: View {
     private var header: some View {
         let snapshot = entry.snapshot
         let environment = snapshot?.environmentEnabled == true ? snapshot?.environment : nil
-        let wifi = environment?.localizedCaseInsensitiveContains("Wi-Fi") == true
         return HStack(spacing: 7) {
-            Image(systemName: wifi ? "wifi" : "network")
-                .font(.system(size: small ? 11 : 13, weight: .semibold))
-                .foregroundStyle(ink(.teal))
-                .frame(width: small ? 21 : 26, height: small ? 21 : 26)
-                .background(ink(.teal).opacity(0.13), in: Circle())
-                .widgetAccentable()
-            Text(verbatim: environment ?? "网络")
+            WhiskerMark().fill(accent)
+                .frame(width: small ? 19 : 23, height: small ? 19 : 23)
+                .widgetAccentable().accessibilityHidden(true)
+            Text(verbatim: environment ?? "巡网猫")
                 .font(.system(size: small ? 13 : 15, weight: .semibold))
                 .lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 0)
@@ -117,28 +124,28 @@ private struct NetworkWidgetContent: View {
         .accessibilityElement(children: .combine)
     }
 
-    @ViewBuilder private func traffic(_ snapshot: NetworkWidgetSnapshot) -> some View {
+    @ViewBuilder private func traffic(_ snapshot: NetworkWidgetSnapshot, stacked: Bool) -> some View {
         if let date = snapshot.sampledAt, let up = snapshot.uploadBytesPerSecond, let down = snapshot.downloadBytesPerSecond,
            up.isFinite, down.isFinite, up >= 0, down >= 0 {
             if isStale(date) { sampleState("网速样本已过期", symbol: "clock") }
-            else if small {
-                VStack(alignment: .leading, spacing: 3) {
-                    metric(down, download: true)
-                    metric(up, download: false)
+            else if stacked {
+                VStack(alignment: .leading, spacing: small ? 3 : 7) {
+                    metric(down, download: true, stacked: stacked)
+                    metric(up, download: false, stacked: stacked)
                 }
             } else {
                 HStack(spacing: 15) {
-                    metric(down, download: true)
+                    metric(down, download: true, stacked: stacked)
                     Divider().padding(.vertical, 2)
-                    metric(up, download: false)
+                    metric(up, download: false, stacked: stacked)
                 }.fixedSize(horizontal: false, vertical: true)
             }
         } else { sampleState("等待网速采样", symbol: "arrow.up.arrow.down") }
     }
 
-    private func metric(_ value: Double, download: Bool) -> some View {
-        let tint = ink(download ? .teal : .blue)
-        let layout = small ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
+    private func metric(_ value: Double, download: Bool, stacked: Bool) -> some View {
+        let tint = download ? accent : ink(.blue)
+        let layout = stacked ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
                            : AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
         let (number, unit) = rate(value)
         return layout {
@@ -149,7 +156,7 @@ private struct NetworkWidgetContent: View {
             }.font(.caption.weight(.medium)).foregroundStyle(tint).widgetAccentable()
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(verbatim: number)
-                    .font(.system(size: small ? 19 : 29, weight: .semibold, design: .rounded))
+                    .font(.system(size: small ? 19 : (stacked ? 21 : 29), weight: .semibold, design: .rounded))
                     .monospacedDigit()
                 Text(verbatim: unit).font(.caption.weight(.medium)).foregroundStyle(.secondary)
             }
@@ -167,21 +174,31 @@ private struct NetworkWidgetContent: View {
             else {
                 let fraction = Double(successes) / Double(count)
                 let percent = fraction.formatted(.percent.precision(.fractionLength(0)))
-                HStack(spacing: small ? 3 : 5) {
-                    if !small {
-                        Image(systemName: "waveform.path.ecg")
-                            .foregroundStyle(ink(.teal)).widgetAccentable()
+                if small {
+                    HStack {
+                        Text("1 小时成功率").font(.caption2)
+                        Spacer(minLength: 2)
+                        Text(verbatim: percent).font(.system(.subheadline, design: .rounded, weight: .semibold)).monospacedDigit()
                     }
-                    Text(small ? "1 小时成功率" : "近 1 小时成功率")
-                    if !small { Text("\(successes)/\(count)").foregroundStyle(.secondary) }
-                    Spacer(minLength: 1)
-                    Text(verbatim: percent)
-                        .font(.system(size: snapshot.trafficEnabled ? (small ? 14 : 17) : 24, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
+                    .accessibilityElement(children: .combine)
+                } else {
+                    HStack(spacing: 8) {
+                        ZStack {
+                            Circle().stroke(accent.opacity(0.15), lineWidth: 3)
+                            Circle().trim(from: 0, to: fraction)
+                                .stroke(accent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                            Image(systemName: "waveform.path.ecg").font(.callout).foregroundStyle(accent)
+                        }.frame(width: 30, height: 30).padding(2).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: percent).font(.system(size: 24, weight: .semibold, design: .rounded)).monospacedDigit()
+                            Text("1 小时成功率").font(.caption2).foregroundStyle(.secondary)
+                            Text("\(successes)/\(count) 次").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .combine)
                 }
-                .font(small ? .caption2 : .caption)
-                .lineLimit(1).minimumScaleFactor(0.8)
-                .accessibilityElement(children: .combine)
             }
         } else { sampleState("等待探测样本", symbol: "waveform.path.ecg") }
     }
@@ -209,7 +226,7 @@ struct NetworkWidget: Widget {
         StaticConfiguration(kind: NetworkWidgetSnapshot.kind, provider: NetworkProvider()) { entry in
             NetworkWidgetView(entry: entry)
         }
-        .configurationDisplayName("网络概览")
+        .configurationDisplayName("巡网猫 · 网络监控")
         .description("查看最近的网络、上下行流量和探测成功率。")
         .supportedFamilies([.systemSmall, .systemMedium])
     }

@@ -11,8 +11,8 @@ if [[ $# -eq 0 ]]; then
   "$ROOT/scripts/build.sh"
 fi
 
-APP="$ROOT/dist/DNS Viewer.app"
-DMG_NAME="DNS Viewer.dmg"
+APP="$ROOT/dist/NetWhisker.app"
+DMG_NAME="NetWhisker.dmg"
 [[ -d "$APP" ]] || { printf 'Build the app first: %s\n' "$APP" >&2; exit 1; }
 codesign --verify --deep --strict "$APP"
 
@@ -32,9 +32,9 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir -p "$STAGING_ROOT/contents" "$MOUNT_POINT"
-ditto "$APP" "$STAGING_ROOT/contents/DNS Viewer.app"
+ditto "$APP" "$STAGING_ROOT/contents/NetWhisker.app"
 ln -s /Applications "$STAGING_ROOT/contents/Applications"
-hdiutil create -volname 'DNS Viewer' -fs HFS+ -format UDZO \
+hdiutil create -volname 'NetWhisker' -fs HFS+ -format UDZO \
   -srcfolder "$STAGING_ROOT/contents" "$STAGING_ROOT/$DMG_NAME"
 hdiutil verify "$STAGING_ROOT/$DMG_NAME"
 
@@ -43,10 +43,10 @@ MOUNTED=true
 hdiutil attach -readonly -nobrowse -noautoopen \
   -mountpoint "$MOUNT_POINT" "$STAGING_ROOT/$DMG_NAME" > "$STAGING_ROOT/attach.log"
 [[ "$(readlink "$MOUNT_POINT/Applications")" == /Applications ]]
-codesign --verify --deep --strict "$MOUNT_POINT/DNS Viewer.app"
-cmp "$APP/Contents/MacOS/DNS Viewer" "$MOUNT_POINT/DNS Viewer.app/Contents/MacOS/DNS Viewer"
+codesign --verify --deep --strict "$MOUNT_POINT/NetWhisker.app"
+cmp "$APP/Contents/MacOS/NetWhisker" "$MOUNT_POINT/NetWhisker.app/Contents/MacOS/NetWhisker"
 WIDGET_EXECUTABLE="Contents/PlugIns/NetworkWidget.appex/Contents/MacOS/NetworkWidget"
-cmp "$APP/$WIDGET_EXECUTABLE" "$MOUNT_POINT/DNS Viewer.app/$WIDGET_EXECUTABLE"
+cmp "$APP/$WIDGET_EXECUTABLE" "$MOUNT_POINT/NetWhisker.app/$WIDGET_EXECUTABLE"
 hdiutil detach "$MOUNT_POINT"
 MOUNTED=false
 

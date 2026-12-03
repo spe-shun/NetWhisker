@@ -1,11 +1,11 @@
 // swift-tools-version: 6.2
 import PackageDescription
 let package = Package(
-    name: "DNSViewer",
+    name: "NetWhisker",
     platforms: [.macOS(.v26)],
-    products: [.library(name: "DNSViewerCore", targets: ["DNSViewerCore"])],
+    products: [.library(name: "NetWhiskerCore", targets: ["NetWhiskerCore"])],
     targets: [
-        .target(name: "DNSViewerCore"),
-        .testTarget(name: "DNSViewerCoreTests", dependencies: ["DNSViewerCore"])
+        .target(name: "NetWhiskerCore"),
+        .testTarget(name: "NetWhiskerCoreTests", dependencies: ["NetWhiskerCore"])
     ]
 )

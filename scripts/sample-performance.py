@@ -2,9 +2,9 @@
 r"""Read CPU/RSS for this repository's running app; never launch it or operate its UI.
 
 Example:
-  python3 /Users/shun/project/github/spe-shun/dns-viewer/scripts/sample-performance.py \
+  python3 /Users/shun/project/github/spe-shun/NetWhisker/scripts/sample-performance.py \
     --pid 12345 --duration 60 --interval 0.5 \
-    --output-dir /Users/shun/project/github/spe-shun/dns-viewer/build/performance/after-idle \
+    --output-dir /Users/shun/project/github/spe-shun/NetWhisker/build/performance/after-idle \
     --footprint
 
 Use separate output directories for idle, expanded results and editor runs.
@@ -28,7 +28,7 @@ import time
 
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT_ROOT = ROOT / "build" / "performance"
-BUNDLE_ID = "com.speshun.dns-viewer"
+BUNDLE_ID = "com.speshun.netwhisker"
 FIELDS = ["timestamp", "elapsed_seconds", "cpu_seconds", "interval_cpu_percent",
           "ps_cpu_percent", "rss_kib", "rss_mib"]
 
@@ -49,8 +49,8 @@ def executable_path(pid):
 
 def validate_app(pid):
     path = executable_path(pid)
-    if not path.is_relative_to(ROOT) or path.name != "DNS Viewer":
-        raise SamplingError("指定 PID 不是本仓库生成的 DNS Viewer.app，已拒绝采样。")
+    if not path.is_relative_to(ROOT) or path.name != "NetWhisker":
+        raise SamplingError("指定 PID 不是本仓库生成的 NetWhisker.app，已拒绝采样。")
     app = path.parent.parent.parent
     if app.suffix != ".app" or path.parent != app / "Contents" / "MacOS":
         raise SamplingError("指定 PID 不属于可识别的应用包，已拒绝采样。")
@@ -60,7 +60,7 @@ def validate_app(pid):
     except (OSError, plistlib.InvalidFileException) as error:
         raise SamplingError("无法验证应用包 Info.plist，已拒绝采样。") from error
     if bundle.get("CFBundleIdentifier") != BUNDLE_ID:
-        raise SamplingError("应用包标识与 DNS Viewer 不符，已拒绝采样。")
+        raise SamplingError("应用包标识与 NetWhisker 不符，已拒绝采样。")
     return path
 
 

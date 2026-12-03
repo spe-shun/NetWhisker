@@ -6,7 +6,7 @@ NetWhisker 是一款 macOS 26 原生网络监控应用。打开主窗口可以�
 
 ## 安装
 
-在 [Releases](https://github.com/spe-shun/NetWhisker/releases) 下载 `NetWhisker.dmg`，打开后将应用拖入「应用程序」，从 Finder 启动。应用和 WidgetKit 扩展均包含 Apple Silicon 和 Intel 架构。本机发布包使用临时签名，尚未经过 Apple 公证。
+当前处于首次发布前的开发阶段，版本固定为 `0.1.0`。按下方「构建与验证」生成本地安装包 `dist/NetWhisker.dmg`，打开后将应用拖入「应用程序」，从 Finder 启动。应用和 WidgetKit 扩展均包含 Apple Silicon 和 Intel 架构。本机安装包使用临时签名，尚未经过 Apple 公证。
 
 从 DNS Viewer 升级时，先退出旧应用，再打开 NetWhisker。首次启动会导入已有域名、查询结果、监控设置及网站图标。同名新设置优先。使用过旧版归属地账号的用户需在新设置中手动填写一次。需要登录时启动，可在新应用「通用设置」中开启。
 
@@ -54,7 +54,7 @@ python3 scripts/sample-performance.py --pid 12345 --duration 60 --interval 1 \
   --output-dir "$PWD/build/performance/idle" --footprint
 ```
 
-在 Apple M4 Pro、macOS 26.2 上，2.1.2 的 Release 构建通过 200 项离线测试。主窗口和菜单收起、菜单栏持续显示网速、HTTPS 定时检测关闭时，一次 60 秒采样测得主进程平均 CPU 为 0.317%，结束时的内存占用（physical footprint）为 16.1 MiB。
+在 Apple M4 Pro、macOS 26.2 上，提交 `49ca61f` 的 Release 构建通过 200 项离线测试。主窗口和菜单收起、菜单栏持续显示网速、HTTPS 定时检测关闭时，一次 60 秒采样测得主进程平均 CPU 为 0.317%，结束时的内存占用（physical footprint）为 16.1 MiB。
 
 同一台 Mac 的 Wi-Fi 接口上，使用 Release 优化编译的生产采样器与系统 `netstat` 对照约 54 秒。两者记录的下载增量均为 4,065,874 字节，上传增量均为 3,763,485 字节。两次读取间仍可能有数据到达，因此逐次核对时，在每次 `netstat` 读取前后各采一次。19 次系统读数都落在相应的上下界内。
 

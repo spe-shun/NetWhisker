@@ -349,7 +349,7 @@ private struct RateMetric: View {
         VStack(alignment: .leading, spacing: 7) {
             Label(direction.rawValue, systemImage: direction.symbol)
                 .foregroundStyle(direction.tint).font(.callout.weight(.medium))
-            Text(value.map(MenuRate.format) ?? "—")
+            Text(value.map { MenuRate.format($0) } ?? "—")
                 .font(.system(size: 29, weight: .semibold, design: .rounded))
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
         }

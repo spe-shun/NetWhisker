@@ -21,7 +21,7 @@ struct MenuConsole: View {
                         .accessibilityLabel("实时网速已关闭")
                 } else if dashboard.trafficHistory.count > 1 {
                     MenuTrafficChart(history: dashboard.trafficHistory)
-                        .frame(width: min(70, max(24, (size.width - 220) / 2)), height: 28)
+                        .frame(width: min(70, max(24, (size.width - 220) / 2)))
                 }
                 Button(action: openMain) {
                     Image(systemName: "macwindow")
@@ -45,7 +45,7 @@ struct MenuConsole: View {
     private func rate(_ title: String, symbol: String, color: Color, value: Double?) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Label(title, systemImage: symbol).font(.caption).foregroundStyle(color)
-            Text(value.map(MenuRate.format) ?? "—")
+            Text(value.map { MenuRate.format($0) } ?? "—")
                 .font(.system(size: 18, weight: .semibold, design: .rounded)).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.76)
         }
@@ -159,26 +159,39 @@ struct MenuTrafficChart: View {
         let magnitude = pow(10.0, floor(log10(halfPeak)))
         let middle = ceil(halfPeak / magnitude) * magnitude
         let top = 2 * middle
-        let legend = "参考线从下到上为 0 B/s、\(MenuRate.format(middle))、\(MenuRate.format(top))"
+        let topLabel = MenuRate.format(top)
+        let legend = "参考线从下到上为 0 B/s、\(MenuRate.format(middle))、\(topLabel)"
 
-        TrafficHistoryPlot(history: history)
-            .chartXAxis(.hidden)
-            .chartYScale(domain: 0...top, range: .plotDimension(padding: 1))
-            .chartYAxis {
-                AxisMarks(position: .leading, values: [0, middle, top]) { _ in
-                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.75))
-                        .foregroundStyle(Color(nsColor: .labelColor).opacity(0.32))
-                }
+        VStack(alignment: .trailing, spacing: 2) {
+            ViewThatFits(in: .horizontal) {
+                Text(topLabel).fixedSize()
+                Text(MenuRate.format(top, compact: true))
+                    .lineLimit(1).minimumScaleFactor(0.75)
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityAddTraits(.isImage)
-            .accessibilityLabel("最近网速趋势，\(history.count) 个样本。\(legend)")
-            .help(legend)
+            .font(.system(size: 10, weight: .medium)).monospacedDigit()
+            .foregroundStyle(.secondary)
+            .accessibilityHidden(true)
+
+            TrafficHistoryPlot(history: history)
+                .chartXAxis(.hidden)
+                .chartYScale(domain: 0...top, range: .plotDimension(padding: 1))
+                .chartYAxis {
+                    AxisMarks(position: .leading, values: [0, middle, top]) { _ in
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.75))
+                            .foregroundStyle(Color(nsColor: .labelColor).opacity(0.32))
+                    }
+                }
+                .frame(height: 28)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isImage)
+        .accessibilityLabel("最近网速趋势，\(history.count) 个样本。\(legend)")
+        .help(legend)
     }
 }
 
 enum MenuRate {
-    static func format(_ bytes: Double) -> String {
+    static func format(_ bytes: Double, compact: Bool = false) -> String {
         let divisor: Double
         let unit: String
         if bytes >= 1_000_000_000 { divisor = 1_000_000_000; unit = "GB/s" }
@@ -186,6 +199,10 @@ enum MenuRate {
         else if bytes >= 1_000 { divisor = 1_000; unit = "KB/s" }
         else { divisor = 1; unit = "B/s" }
         let digits = divisor > 1 && bytes < divisor * 10 ? 1 : 0
-        return (bytes / divisor).formatted(.number.precision(.fractionLength(digits))) + " " + unit
+        let scaled = bytes / divisor
+        if compact {
+            return scaled.formatted(.number.grouping(.never).precision(.fractionLength(0...digits))) + unit.prefix(1)
+        }
+        return scaled.formatted(.number.precision(.fractionLength(digits))) + " " + unit
     }
 }

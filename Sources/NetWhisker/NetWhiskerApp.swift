@@ -148,7 +148,8 @@ import NetWhiskerCore
     private var displaysSleeping = false
     private func updateVisibility() {
         let mainVisible = managementWindow.map { $0.isVisible && !$0.isMiniaturized && $0.occlusionState.contains(.visible) } ?? false
-        dashboard.setWindowVisible(!displaysSleeping && (mainVisible || panel?.isVisible == true))
+        dashboard.setWindowVisible(!displaysSleeping && (mainVisible || panel?.isVisible == true),
+                                   managementVisible: !displaysSleeping && mainVisible)
     }
 
     @objc private func willSleep() { dashboard.setSleeping(true) }

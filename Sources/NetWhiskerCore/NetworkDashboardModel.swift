@@ -20,6 +20,7 @@ public struct NetworkTrafficRate: Equatable, Sendable {
 @MainActor @Observable
 public final class NetworkDashboardModel {
     public private(set) var menuStatus: NetworkMenuStatus = .pending
+    public let environmentInspector: NetworkEnvironmentInspector
     public private(set) var environment: NetworkEnvironmentSnapshot?
     public private(set) var traffic: NetworkTrafficRate?
     public private(set) var widgetTraffic: NetworkTrafficRate?
@@ -106,6 +107,8 @@ public final class NetworkDashboardModel {
     @ObservationIgnored private let makeObserver: (@escaping @Sendable () -> Void) -> (any DashboardNetworkObserving)?
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private var started = false
+    @ObservationIgnored private var managementWindowVisible = false
+    @ObservationIgnored private var environmentPageOpen = false
     @ObservationIgnored private var visible = false
     @ObservationIgnored private var sleeping = false
     @ObservationIgnored private var path: DashboardNetworkPath?
@@ -132,7 +135,9 @@ public final class NetworkDashboardModel {
 
     init(defaults: UserDefaults, readPath: @escaping (Bool) -> DashboardNetworkPath,
          readCounters: @escaping (String) -> TrafficCounters?, request: @escaping @Sendable (URL, Int) async throws -> Bool,
-         makeObserver: @escaping (@escaping @Sendable () -> Void) -> (any DashboardNetworkObserving)?, now: @escaping () -> Date) {
+         makeObserver: @escaping (@escaping @Sendable () -> Void) -> (any DashboardNetworkObserving)?, now: @escaping () -> Date,
+         environmentInspector: NetworkEnvironmentInspector = NetworkEnvironmentInspector()) {
+        self.environmentInspector = environmentInspector
         self.defaults = defaults
         self.readPath = readPath
         self.readCounters = readCounters
@@ -175,10 +180,34 @@ public final class NetworkDashboardModel {
         configure()
     }
 
-    public func setWindowVisible(_ visible: Bool) {
+    public func setWindowVisible(_ visible: Bool, managementVisible: Bool = false) {
+        if managementWindowVisible != managementVisible {
+            managementWindowVisible = managementVisible
+            updateEnvironmentInspector()
+        }
         guard self.visible != visible else { return }
         self.visible = visible
         configure()
+    }
+
+    public func setEnvironmentPageOpen(_ open: Bool) {
+        environmentPageOpen = open
+        updateEnvironmentInspector()
+    }
+
+    public func refreshEnvironment() {
+        guard environmentDetailsVisible else { return }
+        refreshPath()
+    }
+
+    private var environmentDetailsVisible: Bool {
+        started && !sleeping && environmentEnabled && environmentPageOpen && managementWindowVisible
+    }
+
+    private func updateEnvironmentInspector(changed: Bool = false) {
+        let visible = environmentDetailsVisible
+        environmentInspector.update(visible: visible, changed: changed,
+                                   path: visible ? observer?.currentPath?.environmentGroup : nil)
     }
 
     public func setSleeping(_ sleeping: Bool) {
@@ -267,6 +296,7 @@ public final class NetworkDashboardModel {
 
     private func configure() {
         guard wantsPath else {
+            updateEnvironmentInspector()
             watching = false
             lastPathStatus = nil
             observer?.stop()
@@ -287,6 +317,7 @@ public final class NetworkDashboardModel {
             observer?.start()
             refreshPath()
         } else {
+            updateEnvironmentInspector()
             updateServices()
         }
     }
@@ -314,6 +345,7 @@ public final class NetworkDashboardModel {
             cancelProbes()
         }
         path = next
+        updateEnvironmentInspector(changed: true)
         updateServices()
     }
 

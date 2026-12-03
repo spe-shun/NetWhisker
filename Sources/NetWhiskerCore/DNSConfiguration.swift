@@ -25,12 +25,24 @@ public struct DNSResolver: Identifiable, Sendable, Equatable, Codable {
     public let flags: String
     public let options: String?
     public let order: Int?
+    public let reachability: String?
+    public let timeoutSeconds: Int?
+    public let port: Int?
+    public let interfaceIndex: Int?
+    public let serviceIdentifier: String?
 
     public init(id: String, section: String = "默认", domain: String? = nil, interfaceName: String? = nil,
-                nameservers: [String] = [], searchDomains: [String] = [], flags: String = "", options: String? = nil, order: Int? = nil) {
+                nameservers: [String] = [], searchDomains: [String] = [], flags: String = "", options: String? = nil, order: Int? = nil,
+                reachability: String? = nil, timeoutSeconds: Int? = nil, port: Int? = nil,
+                interfaceIndex: Int? = nil, serviceIdentifier: String? = nil) {
         self.id = id; self.section = section; self.domain = domain; self.interfaceName = interfaceName
         self.nameservers = nameservers; self.searchDomains = searchDomains; self.flags = flags
         self.options = options; self.order = order
+        self.reachability = reachability
+        self.timeoutSeconds = timeoutSeconds
+        self.port = port
+        self.interfaceIndex = interfaceIndex
+        self.serviceIdentifier = serviceIdentifier
     }
 
     public var label: String {
@@ -79,7 +91,13 @@ public struct DNSConfigurationSnapshot: Sendable, Equatable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let serviceData = (try? encoder.encode(services.sorted { $0.id < $1.id })) ?? Data()
-        let resolverData = (try? encoder.encode(resolvers)) ?? Data()
+        // Preserve persisted query identities when display-only diagnostics are added or updated.
+        let configuration = resolvers.map {
+            DNSResolver(id: $0.id, section: $0.section, domain: $0.domain, interfaceName: $0.interfaceName,
+                        nameservers: $0.nameservers, searchDomains: $0.searchDomains, flags: $0.flags,
+                        options: $0.options, order: $0.order)
+        }
+        let resolverData = (try? encoder.encode(configuration)) ?? Data()
         return serviceData.base64EncodedString() + ":" + resolverData.base64EncodedString() + ":" + networkSignature + ":" + (primaryInterface ?? "")
     }
 
@@ -95,18 +113,21 @@ public enum DNSConfigurationParser {
         var section = "默认"
         var resolvers: [DNSResolver] = []
         var number: String?
-        var domain: String?
-        var interface: String?
+        var attributes: [String: String] = [:]
         var servers: [String] = []
         var search: [String] = []
-        var flags = ""
-        var options: String?
-        var order: Int?
         func flush() {
             guard let number else { return }
-            resolvers.append(DNSResolver(id: "\(section)-\(number)", section: section, domain: domain,
-                interfaceName: interface, nameservers: servers, searchDomains: search,
-                flags: flags, options: options, order: order))
+            let index = attributes["if_index"] ?? ""
+            var interface: String?
+            if let open = index.firstIndex(of: "("), let close = index[open...].firstIndex(of: ")") {
+                interface = String(index[index.index(after: open)..<close])
+            }
+            resolvers.append(DNSResolver(id: "\(section)-\(number)", section: section, domain: attributes["domain"],
+                interfaceName: interface, nameservers: servers, searchDomains: search, flags: attributes["flags"] ?? "",
+                options: attributes["options"], order: attributes["order"].flatMap(Int.init), reachability: attributes["reach"],
+                timeoutSeconds: attributes["timeout"].flatMap(Int.init), port: attributes["port"].flatMap(Int.init),
+                interfaceIndex: Int(index.prefix(while: { $0.isNumber })), serviceIdentifier: attributes["service_identifier"]))
         }
         for raw in text.split(separator: "\n") {
             let line = raw.trimmingCharacters(in: .whitespaces)
@@ -116,19 +137,15 @@ public enum DNSConfigurationParser {
             } else if line.hasPrefix("resolver #") {
                 flush()
                 number = String(line.dropFirst("resolver #".count))
-                domain = nil; interface = nil; servers = []; search = []; flags = ""; options = nil; order = nil
+                attributes.removeAll(keepingCapacity: true)
+                servers.removeAll(keepingCapacity: true)
+                search.removeAll(keepingCapacity: true)
             } else if let colon = line.firstIndex(of: ":") {
                 let key = line[..<colon].trimmingCharacters(in: .whitespaces)
                 let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
                 if key.hasPrefix("nameserver[") { servers.append(value) }
                 else if key.hasPrefix("search domain[") { search.append(value) }
-                else if key == "domain" { domain = value }
-                else if key == "flags" { flags = value }
-                else if key == "options" { options = value }
-                else if key == "order" { order = Int(value) }
-                else if key == "if_index", let begin = value.firstIndex(of: "("), let end = value.lastIndex(of: ")") {
-                    interface = String(value[value.index(after: begin)..<end])
-                }
+                else { attributes[key] = value }
             }
         }
         flush()
@@ -316,8 +333,7 @@ public enum SystemDNSReader {
             if firstIsPrimary != secondIsPrimary { return firstIsPrimary }
             return $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
-        let text = try readSCUtil()
-        return DNSConfigurationSnapshot(services: infos, resolvers: DNSConfigurationParser.parse(text),
+        return try DNSConfigurationSnapshot(services: infos, resolvers: readResolvers(),
             networkSignature: networkSignature, primaryInterface: route.interface, primaryServiceID: route.serviceID)
     }
 
@@ -348,19 +364,8 @@ public enum SystemDNSReader {
         return values
     }
 
-    private static func readSCUtil() throws -> String {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/sbin/scutil")
-        process.arguments = ["--dns"]
-        let pipe = Pipe()
-        process.standardOutput = pipe; process.standardError = pipe
-        try process.run()
-        let timeout = DispatchWorkItem { if process.isRunning { process.terminate() } }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: timeout)
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit(); timeout.cancel()
-        guard process.terminationStatus == 0 else { throw DNSConfigurationError.failure("读取系统 DNS 失败或超时（\(process.terminationStatus)）。") }
-        return String(decoding: data, as: UTF8.self)
+    static func readResolvers() throws -> [DNSResolver] {
+        DNSConfigurationParser.parse(try LocalNetworkReport.resolvers.read())
     }
 }
 

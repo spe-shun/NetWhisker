@@ -9,6 +9,7 @@ private final class NetworkChangeCallback: @unchecked Sendable {
 
 protocol DashboardNetworkObserving: AnyObject, Sendable {
     var lastPathStatus: NWPath.Status? { get }
+    var currentPath: NWPath? { get }
     func start()
     func stop()
 }
@@ -20,9 +21,10 @@ public final class NetworkConfigurationMonitor: DashboardNetworkObserving, @unch
     private let callback: NetworkChangeCallback
     private var pathMonitor: NWPathMonitor?
     private var store: SCDynamicStore?
-    private var receivedStatus: NWPath.Status?
+    private var receivedPath: NWPath?
 
-    var lastPathStatus: NWPath.Status? { lock.withLock { receivedStatus } }
+    var currentPath: NWPath? { lock.withLock { receivedPath } }
+    var lastPathStatus: NWPath.Status? { currentPath?.status }
 
     public init(onChange: @escaping @Sendable () -> Void) { callback = NetworkChangeCallback(onChange) }
 
@@ -35,7 +37,7 @@ public final class NetworkConfigurationMonitor: DashboardNetworkObserving, @unch
             guard let self, let path else { return }
             let isCurrent = self.lock.withLock {
                 guard self.pathMonitor === path else { return false }
-                self.receivedStatus = update.status
+                self.receivedPath = update
                 return true
             }
             if isCurrent { callback.onChange() }
@@ -62,7 +64,7 @@ public final class NetworkConfigurationMonitor: DashboardNetworkObserving, @unch
     public func stop() {
         lock.lock(); defer { lock.unlock() }
         pathMonitor?.cancel(); pathMonitor = nil
-        receivedStatus = nil
+        receivedPath = nil
         if let store { SCDynamicStoreSetDispatchQueue(store, nil) }
         store = nil
     }

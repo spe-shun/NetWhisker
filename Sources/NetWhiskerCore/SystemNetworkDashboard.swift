@@ -121,7 +121,7 @@ final class InterfaceTrafficReader {
 
     // IFDATA_GENERAL exports the 64-bit counters. NET_RT_IFLIST2 rounds and narrows
     // the same fields for non-platform binaries on macOS 26.
-    nonisolated private static func interfaceData(index: UInt32) -> ifmibdata? {
+    nonisolated static func interfaceData(index: UInt32) -> ifmibdata? {
         var mib: [Int32] = [CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFDATA, Int32(bitPattern: index), IFDATA_GENERAL]
         var record = ifmibdata()
         var length = MemoryLayout<ifmibdata>.size

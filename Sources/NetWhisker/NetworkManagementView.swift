@@ -89,6 +89,12 @@ struct NetworkManagementView: View {
                             Button("管理模块", systemImage: "slider.horizontal.3") { navigation.selection = .modules }
                                 .help("管理网络模块")
                         }
+                    } else if navigation.selection == .environment && dashboard.environmentEnabled {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button("刷新网络环境", systemImage: "arrow.clockwise") { dashboard.refreshEnvironment() }
+                                .disabled(dashboard.environmentInspector.isLoading)
+                                .help("重新读取本机网络环境").accessibilityIdentifier("environment-refresh")
+                        }
                     } else if navigation.selection == .dns {
                         ToolbarItem(placement: .primaryAction) {
                             Button("IP 归属地设置", systemImage: "key") { navigation.selection = .settings }
@@ -153,26 +159,12 @@ struct NetworkManagementView: View {
     }
 
     private var environmentPage: some View {
-        Form {
-            Section("当前接口") {
-                HStack(spacing: 12) {
-                    NetworkEmblem(symbol: "network")
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(dashboard.environment?.serviceName ?? dashboard.environment?.interfaceName ?? (dashboard.environment == nil ? "正在读取网络" : "无活动接口"))
-                            .font(.headline)
-                        if let interface = dashboard.environment?.interfaceName {
-                            Text(interface).font(.caption.monospaced()).foregroundStyle(.secondary)
-                        }
-                    }
-                }.padding(.vertical, 3)
-                FactRow("本机 IP", values: dashboard.environment?.addresses ?? [])
-            }
-            Section("默认路由与解析") {
-                FactRow("网关", values: dashboard.environment?.gateways ?? [])
-                FactRow("DNS 服务器", values: dashboard.environment?.dnsServers ?? [])
-            }
-        }
-        .formStyle(.grouped)
+        NetworkEnvironmentPage(environment: dashboard.environment,
+                               details: dashboard.environmentInspector.details,
+                               isLoading: dashboard.environmentInspector.isLoading,
+                               onWiFiAccessChange: dashboard.refreshEnvironment)
+            .onAppear { dashboard.setEnvironmentPageOpen(true) }
+            .onDisappear { dashboard.setEnvironmentPageOpen(false) }
     }
 
     private var modulesPage: some View {

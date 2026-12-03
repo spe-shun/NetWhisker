@@ -5,6 +5,7 @@ import Testing
 @testable import NetWhiskerCore
 
 private final class DashboardPathObserver: DashboardNetworkObserving, @unchecked Sendable {
+    var currentPath: NWPath? { nil }
     private let lock = NSLock()
     private var status: NWPath.Status?
     var lastPathStatus: NWPath.Status? {
@@ -20,6 +21,9 @@ private final class DashboardFixture {
     var reads: [Bool] = []
     var counterReads: [String] = []
     var observers = 0
+    let environmentInspector = NetworkEnvironmentInspector { _ in
+        NetworkEnvironmentDetails(configuration: [], interfaces: [])
+    }
     let observer = DashboardPathObserver()
     var path = DashboardNetworkPath(environment: .init(interfaceName: "en0", serviceName: "Wi-Fi", addresses: [],
                                                         gateways: [], dnsServers: []), trafficInterface: "en0", identity: ["A"])
@@ -38,7 +42,8 @@ private final class DashboardFixture {
         }, readCounters: {
             self.counterReads.append($0)
             return self.counters
-        }, request: timedRequest, makeObserver: { _ in self.observers += 1; return self.observer }, now: { self.date })
+        }, request: timedRequest, makeObserver: { _ in self.observers += 1; return self.observer },
+           now: { self.date }, environmentInspector: environmentInspector)
     }
 }
 
@@ -73,6 +78,31 @@ private final class DashboardProbeProtocol: URLProtocol, @unchecked Sendable {
 
 @Suite
 struct NetworkDashboardTests {
+    @Test @MainActor func environmentDetailsRequireVisibleMainPageAndEnabledModule() {
+        let fixture = DashboardFixture()
+        let model = fixture.model()
+        defer { model.stop(); fixture.defaults.removePersistentDomain(forName: fixture.suite) }
+        model.start()
+        model.setEnvironmentPageOpen(true)
+        model.setWindowVisible(true, managementVisible: false)
+        model.refreshEnvironment()
+        #expect(!model.environmentInspector.isLoading)
+        model.setWindowVisible(true, managementVisible: true)
+        #expect(model.environmentInspector.isLoading)
+        model.environmentEnabled = false
+        #expect(!model.environmentInspector.isLoading)
+        model.environmentEnabled = true
+        #expect(model.environmentInspector.isLoading)
+        model.setSleeping(true)
+        #expect(!model.environmentInspector.isLoading)
+        model.setSleeping(false)
+        #expect(model.environmentInspector.isLoading)
+        model.setEnvironmentPageOpen(false)
+        #expect(!model.environmentInspector.isLoading)
+        model.refreshEnvironment()
+        #expect(!model.environmentInspector.isLoading)
+    }
+
     @Test @MainActor func menuUsesConfirmedPathAndActualCaptureMode() {
         let fixture = DashboardFixture()
         let model = fixture.model()

@@ -2,7 +2,6 @@ import SwiftUI
 import WidgetKit
 
 private struct NetworkEntry: TimelineEntry {
-    static let freshness: TimeInterval = 15 * 60
     let date: Date
     let snapshot: NetworkWidgetSnapshot?
 }
@@ -12,7 +11,8 @@ private struct NetworkProvider: TimelineProvider {
         let date = Date()
         let example = NetworkWidgetSnapshot(environmentEnabled: true, trafficEnabled: true, qualityEnabled: true,
             environment: "Wi-Fi · en0", uploadBytesPerSecond: 20_000, downloadBytesPerSecond: 130_000,
-            sampledAt: date, successfulProbes: 8, completedProbes: 8, qualitySampledAt: date, updatedAt: date)
+            sampledAt: date, successfulProbes: 8, completedProbes: 8, qualitySampledAt: date, updatedAt: date,
+            qualityTargetCount: 3, qualityIntervalSeconds: 60)
         return NetworkEntry(date: date, snapshot: example)
     }
 
@@ -30,8 +30,12 @@ private struct NetworkProvider: TimelineProvider {
         var dates = [date]
         // Schedule the transition even if the host exits before sending another snapshot.
         if let snapshot {
-            let samples = [snapshot.updatedAt, snapshot.sampledAt, snapshot.qualitySampledAt].compactMap { $0 }
-            dates += Set(samples.map { $0.addingTimeInterval(NetworkEntry.freshness) }.filter { $0 > date }).sorted()
+            let expirations = [
+                snapshot.updatedAt.addingTimeInterval(snapshot.snapshotFreshness),
+                snapshot.sampledAt?.addingTimeInterval(NetworkWidgetSnapshot.standardFreshness),
+                snapshot.qualitySampledAt?.addingTimeInterval(snapshot.qualityFreshness)
+            ]
+            dates += Set(expirations.compactMap { $0 }.filter { $0 > date }).sorted()
         }
         let entries = dates.map { NetworkEntry(date: $0, snapshot: snapshot) }
         completion(Timeline(entries: entries, policy: .never))
@@ -64,7 +68,7 @@ private struct NetworkWidgetContent: View {
             header
             if let snapshot = entry.snapshot {
                 Spacer(minLength: 0)
-                if !small && snapshot.qualityEnabled {
+                if !small && snapshot.showsQuality {
                     HStack(spacing: 12) {
                         if snapshot.trafficEnabled {
                             traffic(snapshot, stacked: true)
@@ -74,12 +78,12 @@ private struct NetworkWidgetContent: View {
                     }
                 } else {
                     if snapshot.trafficEnabled { traffic(snapshot, stacked: small) }
-                    if snapshot.qualityEnabled {
+                    if snapshot.showsQuality {
                         if snapshot.trafficEnabled { Divider() }
                         quality(snapshot)
                     }
                 }
-                if !snapshot.environmentEnabled && !snapshot.trafficEnabled && !snapshot.qualityEnabled {
+                if !snapshot.environmentEnabled && !snapshot.trafficEnabled && !snapshot.showsQuality {
                     Text("监控模块已关闭").font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
@@ -109,7 +113,7 @@ private struct NetworkWidgetContent: View {
     }
 
     private func updatedTime(_ snapshot: NetworkWidgetSnapshot) -> some View {
-        let historical = isStale(snapshot.updatedAt)
+        let historical = isStale(snapshot.updatedAt, after: snapshot.snapshotFreshness)
         return HStack(spacing: 3) {
             Image(systemName: historical ? "clock.arrow.circlepath" : "clock")
             Text(historical ? "历史快照" : "快照")
@@ -170,7 +174,7 @@ private struct NetworkWidgetContent: View {
     @ViewBuilder private func quality(_ snapshot: NetworkWidgetSnapshot) -> some View {
         if let date = snapshot.qualitySampledAt, let successes = snapshot.successfulProbes,
            let count = snapshot.completedProbes, count > 0, (0...count).contains(successes) {
-            if isStale(date) { sampleState("探测样本已过期", symbol: "clock") }
+            if isStale(date, after: snapshot.qualityFreshness) { sampleState("探测样本已过期", symbol: "clock") }
             else {
                 let fraction = Double(successes) / Double(count)
                 let percent = fraction.formatted(.percent.precision(.fractionLength(0)))
@@ -193,7 +197,14 @@ private struct NetworkWidgetContent: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(verbatim: percent).font(.system(size: 24, weight: .semibold, design: .rounded)).monospacedDigit()
                             Text("1 小时成功率").font(.caption2).foregroundStyle(.secondary)
-                            Text("\(successes)/\(count) 次").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                            HStack(spacing: 4) {
+                                if let targets = snapshot.qualityTargetCount, targets > 0 {
+                                    Text("\(targets) 个网址 ·")
+                                }
+                                Text("\(successes)/\(count) 次")
+                            }
+                            .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                            .lineLimit(1).minimumScaleFactor(0.8)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -208,7 +219,9 @@ private struct NetworkWidgetContent: View {
     }
 
     private func ink(_ color: Color) -> Color { renderingMode == .fullColor ? color : .primary }
-    private func isStale(_ date: Date) -> Bool { entry.date.timeIntervalSince(date) >= NetworkEntry.freshness }
+    private func isStale(_ date: Date, after freshness: TimeInterval = NetworkWidgetSnapshot.standardFreshness) -> Bool {
+        entry.date.timeIntervalSince(date) >= freshness
+    }
 
     private func rate(_ value: Double) -> (String, String) {
         let units = ["B/s", "KB/s", "MB/s", "GB/s"]

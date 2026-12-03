@@ -9,7 +9,7 @@ struct MenuConsole: View {
     let login: LoginItemSettings
     let locationCredentials: LocationCredentialSettings
     let size: CGSize
-    let openMain: () -> Void
+    let openMain: (ManagementPage) -> Void
     let close: () -> Void
     let resize: () -> Void
 
@@ -58,26 +58,17 @@ struct MenuConsole: View {
                                     }
                                 }
                             }
-                            if dashboard.qualityEnabled {
-                                HStack {
-                                    Label("1 小时成功率", systemImage: "waveform.path.ecg")
-                                    Spacer()
-                                    Text(dashboard.quality.successRate?.formatted(.percent.precision(.fractionLength(0))) ?? "等待样本")
-                                        .foregroundStyle(.secondary).monospacedDigit()
-                                }.font(.subheadline).help(dashboard.qualityTarget)
-                            }
+                            qualityLink
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 18)
-                        .padding(.top, dashboard.environmentEnabled || dashboard.trafficMode != .off || dashboard.qualityEnabled ? 14 : 0)
+                        .padding(.top, 14)
                         if model.dnsEnabled {
                             DNSServiceHeader(model: model, openTools: { navigation.showsDNSDetails = true })
-                        } else if !dashboard.environmentEnabled && dashboard.trafficMode == .off && !dashboard.qualityEnabled {
-                            Text("所有模块均已关闭").foregroundStyle(.secondary).padding()
                         }
                     }.scrollBounceBehavior(.basedOnSize)
                     Divider()
                     HStack {
-                        Button(action: openMain) { Label("打开监控概览", systemImage: "macwindow") }
+                        Button { openMain(.overview) } label: { Label("打开监控概览", systemImage: "macwindow") }
                             .buttonStyle(.glass)
                         Spacer()
                         NativeMenuButton(systemImage: "ellipsis.circle", accessibilityLabel: "更多",
@@ -104,6 +95,38 @@ struct MenuConsole: View {
         }
     }
 
+    private var qualityLink: some View {
+        let total = dashboard.qualityTargets.count
+        let failed = dashboard.qualityTargets.count(where: \.failedOnCurrentPath)
+        let summary = dashboard.quality
+        return Button {
+            openMain(.quality)
+        } label: {
+            HStack(spacing: 7) {
+                Label("目标可用性", systemImage: "waveform.path.ecg")
+                Spacer(minLength: 4)
+                if dashboard.qualityEnabled || summary.attempts > 0 {
+                    if failed > 0 {
+                        Text("\(failed)/\(total) 异常").foregroundStyle(.orange)
+                    }
+                    if let rate = summary.successRate {
+                        Text("1 小时成功率 \(rate.formatted(.percent.precision(.fractionLength(0))))")
+                    } else {
+                        Text("等待样本")
+                    }
+                } else {
+                    Text(total == 0 ? "添加网址" : "\(total) 个网址 · 仅手动")
+                }
+                Image(systemName: "chevron.forward").font(.caption.weight(.semibold))
+            }
+            .font(.subheadline).monospacedDigit().lineLimit(1)
+            .foregroundStyle(.secondary).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(dashboard.qualityEnabled ? "查看各网址的最新结果和最近一小时的请求成功率" : "定时检测已关闭，可打开网址列表手动检测")
+        .accessibilityIdentifier("open-quality-targets")
+    }
+
     private var networkLabel: String {
         guard let environment = dashboard.environment else { return "正在读取网络" }
         guard let name = environment.serviceName ?? environment.interfaceName else { return "无活动网络" }
@@ -111,10 +134,9 @@ struct MenuConsole: View {
     }
 
     static func homeHeight(model: AppModel, dashboard: NetworkDashboardModel) -> CGFloat {
-        var height: CGFloat = 108
+        var height: CGFloat = 138
         if dashboard.environmentEnabled { height += 31 }
         if dashboard.trafficMode != .off { height += 54 }
-        if dashboard.qualityEnabled { height += 30 }
         if model.dnsEnabled {
             height += 52
             if model.isWriting { height += 30 }
@@ -141,9 +163,9 @@ struct MenuConsole: View {
                         Text("窗口可见时").tag(TrafficSamplingMode.whileVisible)
                         Text("常驻菜单栏").tag(TrafficSamplingMode.always)
                     }
-                    Toggle("目标可用性", isOn: $dashboard.qualityEnabled)
-                        .disabled(dashboard.qualityTarget.isEmpty)
-                        .help(dashboard.qualityTarget.isEmpty ? "请先在主窗口的“目标可用性”页面保存 HTTPS 检测地址" : dashboard.qualityTarget)
+                    Toggle("定时检测网址", isOn: $dashboard.qualityEnabled)
+                        .disabled(dashboard.qualityTargets.isEmpty)
+                        .help(dashboard.qualityTargets.isEmpty ? "请先在“目标可用性”中添加网址" : "定时检测已保存的网址")
                     Toggle("DNS 工具", isOn: $model.dnsEnabled).disabled(model.isWriting)
                 }
             }

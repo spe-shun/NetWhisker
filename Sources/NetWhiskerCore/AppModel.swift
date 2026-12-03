@@ -73,7 +73,32 @@ public struct DomainRow: Identifiable, Sendable {
     @ObservationIgnored private var pending: [(id: UUID, token: UUID)] = []
     @ObservationIgnored private var running: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var configurationGeneration = UUID()
-    @ObservationIgnored private let concurrency: Int
+    public static let dnsTimeoutOptions = [3, 5, 7, 10, 15, 30]
+    public static let dnsConcurrencyOptions = Array(1...6)
+    private static let timeoutKey = "dnsModule.resolutionTimeoutSeconds"
+    private static let concurrencyKey = "dnsModule.concurrentDomains"
+    private var timeoutSeconds: Int
+    private var concurrency: Int
+
+    public var dnsTimeoutSeconds: Int {
+        get { timeoutSeconds }
+        set {
+            guard Self.dnsTimeoutOptions.contains(newValue), newValue != timeoutSeconds else { return }
+            timeoutSeconds = newValue
+            moduleDefaults?.set(newValue, forKey: Self.timeoutKey)
+        }
+    }
+
+    public var dnsConcurrency: Int {
+        get { concurrency }
+        set {
+            guard Self.dnsConcurrencyOptions.contains(newValue), newValue != concurrency else { return }
+            concurrency = newValue
+            moduleDefaults?.set(newValue, forKey: Self.concurrencyKey)
+            pump()
+        }
+    }
+
     @ObservationIgnored private var savedQueries: [UUID: SavedDomainQuery] = [:]
 
     public init(engine: any DomainQuerying = SystemDomainQueryEngine(),
@@ -83,7 +108,11 @@ public struct DomainRow: Identifiable, Sendable {
         self.moduleDefaults = moduleDefaults
         moduleEnabled = moduleDefaults?.object(forKey: Self.moduleKey) as? Bool ?? true
         self.engine = engine; self.configurationProvider = configurationProvider
-        self.store = store; self.concurrency = max(1, concurrency)
+        self.store = store
+        let savedTimeout = moduleDefaults?.integer(forKey: Self.timeoutKey) ?? 0
+        let savedConcurrency = moduleDefaults?.integer(forKey: Self.concurrencyKey) ?? 0
+        timeoutSeconds = Self.dnsTimeoutOptions.contains(savedTimeout) ? savedTimeout : 7
+        self.concurrency = Self.dnsConcurrencyOptions.contains(savedConcurrency) ? savedConcurrency : max(1, concurrency)
         self.iconLoader = iconLoader
         do { rows = try store.load().map(DomainRow.init) }
         catch { editingError = error.localizedDescription; return }
@@ -328,9 +357,10 @@ public struct DomainRow: Identifiable, Sendable {
             let domain = rows[index].entry.domain
             let servers = currentDNSServers
             let fingerprint = configuration?.fingerprint
+            let timeout = TimeInterval(dnsTimeoutSeconds)
             running[job.token] = Task { [weak self, engine] in
                 let outcome: Result<DomainQueryResult, Error>
-                do { outcome = .success(try await engine.query(domain: domain)) }
+                do { outcome = .success(try await engine.query(domain: domain, dnsTimeout: timeout)) }
                 catch { outcome = .failure(error) }
                 guard let self else { return }
                 self.running.removeValue(forKey: job.token)

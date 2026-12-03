@@ -79,6 +79,19 @@ struct LegacyInstallationMigrationTests {
         #expect(!FileManager.default.fileExists(atPath: new.appendingPathComponent(f.icon("2")).path))
     }
 
+    @Test func oldSingleTargetCannotEnableAListOfNewTargets() throws {
+        let f = Installation()
+        defer { f.clean() }
+        f.oldPrefs.set("https://old.example/", forKey: QualityTargetPreferences.legacyKey)
+        f.oldPrefs.set(true, forKey: "networkDashboard.qualityEnabled")
+        let list = [["id": UUID().uuidString, "url": "https://new.example/"]]
+        f.newPrefs.set(list, forKey: QualityTargetPreferences.listKey)
+        try f.run()
+        #expect(f.newPrefs.object(forKey: QualityTargetPreferences.legacyKey) == nil)
+        #expect(!f.newPrefs.bool(forKey: "networkDashboard.qualityEnabled"))
+        #expect(f.newPrefs.array(forKey: QualityTargetPreferences.listKey) as? [[String: String]] == list)
+    }
+
     @Test func failedIconPhaseRetriesWithoutReplayingPreferences() throws {
         let f = Installation()
         defer { f.clean() }

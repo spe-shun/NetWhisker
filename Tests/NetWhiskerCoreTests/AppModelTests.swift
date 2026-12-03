@@ -6,6 +6,12 @@ private actor ControlledQueryEngine: DomainQuerying {
     private var continuations: [Int: CheckedContinuation<DomainQueryResult, any Error>] = [:]
     private(set) var calls: [String] = []
     private(set) var maximumActive = 0
+    private(set) var timeouts: [TimeInterval] = []
+
+    func query(domain: String, dnsTimeout: TimeInterval) async throws -> DomainQueryResult {
+        timeouts.append(dnsTimeout)
+        return try await query(domain: domain)
+    }
 
     // Deliberately ignores cancellation: verifies the model also guards against late callbacks.
     func query(domain: String) async throws -> DomainQueryResult {
@@ -80,6 +86,36 @@ struct AppModelTests {
         throw WaitError.timeout
     }
     private enum WaitError: Error { case timeout }
+
+    @Test func querySettingsPersistAndApplyToOnlyNewDNSJobs() async throws {
+        try await withStore { store, defaults in
+            let engine = ControlledQueryEngine()
+            let provider = ModelConfigurationProvider()
+            let model = AppModel(engine: engine, configurationProvider: provider, store: store, moduleDefaults: defaults)
+            #expect(model.dnsConcurrency == 3 && model.dnsTimeoutSeconds == 7)
+            model.dnsConcurrency = 1
+            model.dnsTimeoutSeconds = 3
+            #expect(await engine.calls.isEmpty)
+            model.queryAll()
+            try await eventually { await engine.timeouts == [3] }
+            model.dnsTimeoutSeconds = 15
+            model.dnsConcurrency = 2
+            try await eventually { await engine.timeouts == [3, 15] }
+            model.dnsConcurrency = 1
+            await engine.succeed(0)
+            try await eventually { model.rows[0].phase == .succeeded }
+            #expect(await engine.calls.count == 2)
+            await engine.succeed(1)
+            try await eventually { await engine.timeouts == [3, 15, 15] }
+            await engine.succeed(2)
+            try await eventually { !model.isQuerying }
+            model.dnsConcurrency = 100
+            model.dnsTimeoutSeconds = -5
+            let next = AppModel(engine: engine, configurationProvider: provider, store: store, moduleDefaults: defaults)
+            #expect(next.dnsConcurrency == 1 && next.dnsTimeoutSeconds == 15)
+            #expect(await engine.calls.count == 3)
+        }
+    }
 
     @Test func disabledDNSModuleSurvivesRelaunchAndSkipsReadsQueriesAndWrites() async throws {
         try await withStore { store, defaults in

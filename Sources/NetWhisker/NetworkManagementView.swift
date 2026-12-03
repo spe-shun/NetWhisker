@@ -66,9 +66,12 @@ struct NetworkManagementView: View {
                 .selectionDisabled()
                 .padding(.vertical, 5)
                 Section("监控") {
-                    ForEach([ManagementPage.overview, .traffic, .environment, .quality]) { sidebarItem($0) }
+                    ForEach([ManagementPage.overview, .traffic, .environment]) { sidebarItem($0) }
                 }
-                Section("工具") { sidebarItem(.dns) }
+                Section("工具") {
+                    sidebarItem(.quality)
+                    sidebarItem(.dns)
+                }
                 Section("设置") {
                     sidebarItem(.modules)
                     sidebarItem(.settings)
@@ -178,8 +181,8 @@ struct NetworkManagementView: View {
                 Toggle(isOn: $dashboard.environmentEnabled) { moduleLabel(.environment) }
                 Picker(selection: $dashboard.trafficMode) { TrafficModeOptions() } label: { moduleLabel(.traffic) }
                 LabeledContent {
-                    if dashboard.qualityTarget.isEmpty {
-                        Button("设置检测地址…") { navigation.selection = .quality }
+                    if dashboard.qualityTargets.isEmpty {
+                        Button("添加网址…") { navigation.selection = .quality }
                     } else {
                         Toggle("启用连接质量", isOn: $dashboard.qualityEnabled).labelsHidden()
                     }
@@ -304,23 +307,22 @@ private struct OverviewView: View {
                 Spacer(minLength: 0)
                 detailButton(.quality)
             }
-            if dashboard.qualityEnabled {
-                Text(URL(string: dashboard.qualityTarget)?.host ?? dashboard.qualityTarget)
-                    .font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                    .help(dashboard.qualityTarget)
-                if let rate = dashboard.quality.successRate {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(rate.formatted(.percent.precision(.fractionLength(0...1))))
-                            .font(.system(size: 27, weight: .semibold, design: .rounded)).monospacedDigit()
-                        Text("成功率").font(.caption).foregroundStyle(.secondary)
-                    }
-                    ProgressView(value: rate).progressViewStyle(.linear).tint(.teal)
-                    Text("近 1 小时 · \(dashboard.quality.successes)/\(dashboard.quality.attempts) 次成功")
-                        .font(.caption).foregroundStyle(.secondary)
-                } else { statusLabel("等待检测样本", symbol: "clock") }
+            Text("\(dashboard.qualityTargets.count) 个网址")
+                .font(.callout).foregroundStyle(.secondary)
+            if let rate = dashboard.quality.successRate {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(rate.formatted(.percent.precision(.fractionLength(0...1))))
+                        .font(.system(size: 27, weight: .semibold, design: .rounded)).monospacedDigit()
+                    Text("成功率").font(.caption).foregroundStyle(.secondary)
+                }
+                ProgressView(value: rate).progressViewStyle(.linear).tint(.teal)
+                Text("近 1 小时 · \(dashboard.quality.successes)/\(dashboard.quality.attempts) 次成功")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if dashboard.qualityEnabled {
+                statusLabel("等待检测样本", symbol: "clock")
             } else {
                 statusLabel("定时检测已关闭", symbol: "pause.circle")
-                Button(dashboard.qualityTarget.isEmpty ? "设置检测目标…" : "查看检测设置") { navigation.selection = .quality }
+                Button(dashboard.qualityTargets.isEmpty ? "添加网址…" : "管理网址") { navigation.selection = .quality }
                     .controlSize(.small)
             }
             Spacer(minLength: 0)
@@ -430,67 +432,6 @@ struct TrafficHistoryChart: View {
         .chartXAxis { AxisMarks(values: .automatic(desiredCount: 3)) { value in
             if let date = value.as(Date.self) { AxisValueLabel { Text(date, format: .dateTime.minute().second()) } }
         } }
-    }
-}
-
-private struct QualityPage: View {
-    @Bindable var dashboard: NetworkDashboardModel
-    @State private var address = ""
-    @State private var invalidAddress = false
-
-    var body: some View {
-        Form {
-            Section("最近一小时") {
-                HStack(spacing: 14) {
-                    ZStack {
-                        Circle().stroke(.quaternary, lineWidth: 3)
-                        if let fraction = dashboard.quality.successRate {
-                            Circle().trim(from: 0, to: fraction)
-                                .stroke(WhiskerPalette.accent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                                .rotationEffect(.degrees(-90))
-                        }
-                        Image(systemName: "waveform.path.ecg").foregroundStyle(WhiskerPalette.accent)
-                    }.frame(width: 44, height: 44).padding(2).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("请求成功率").font(.caption).foregroundStyle(.secondary)
-                        Text(dashboard.quality.successRate?.formatted(.percent.precision(.fractionLength(0...1))) ?? "—")
-                            .font(.system(size: 27, weight: .semibold, design: .rounded)).monospacedDigit()
-                    }
-                    Spacer()
-                    Text("\(dashboard.quality.successes)/\(dashboard.quality.attempts) 次成功")
-                        .font(.callout).foregroundStyle(.secondary).monospacedDigit()
-                }.padding(.vertical, 6)
-                if let date = dashboard.quality.lastCheckedAt {
-                    FactRow("最近检测", value: date.formatted(date: .abbreviated, time: .standard))
-                    if let succeeded = dashboard.quality.lastSucceeded { FactRow("最近结果", value: succeeded ? "成功" : "失败") }
-                    if let duration = dashboard.quality.lastLatencyMilliseconds { FactRow("最近请求耗时", value: duration.formatted(.number.precision(.fractionLength(0))) + " ms") }
-                } else {
-                    FactRow("最近检测", value: dashboard.qualityEnabled ? "等待检测" : "尚无样本")
-                }
-            }.help("成功率按本目标的 HTTPS HEAD 响应计算，HTTP 2xx 计为成功。")
-            Section("检测设置") {
-                LabeledContent("检测地址") {
-                    TextField("检测地址", text: $address, prompt: Text(verbatim: "https://example.com"))
-                        .labelsHidden().multilineTextAlignment(.leading)
-                        .textFieldStyle(.roundedBorder).frame(maxWidth: 340)
-                        .onSubmit(saveAddress)
-                        .onChange(of: address) { invalidAddress = false }
-                    Button("保存", action: saveAddress).disabled(address == dashboard.qualityTarget)
-                }
-                if invalidAddress { Text("请输入有效的 HTTPS 地址。").font(.callout).foregroundStyle(.red) }
-                Toggle("定时检测", isOn: $dashboard.qualityEnabled)
-                    .toggleStyle(.switch)
-                    .disabled(dashboard.qualityTarget.isEmpty || (!dashboard.qualityEnabled && address != dashboard.qualityTarget))
-                    .help("每分钟向已保存的地址发送一次 HTTPS HEAD 请求")
-            }
-        }
-        .formStyle(.grouped)
-        .onAppear { address = dashboard.qualityTarget }
-    }
-
-    private func saveAddress() {
-        if dashboard.setQualityTarget(address) { address = dashboard.qualityTarget; invalidAddress = false }
-        else { invalidAddress = true }
     }
 }
 

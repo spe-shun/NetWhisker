@@ -49,3 +49,23 @@ struct MonitorSurface: View {
             .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.primary.opacity(0.08), lineWidth: 1) }
     }
 }
+
+struct QuerySettingPicker: View {
+    let title: String
+    let id: String
+    let options: [Int]
+    @Binding var selection: Int
+    let format: (Int) -> String
+
+    var body: some View {
+        HStack {
+            Text(title).font(.callout)
+            Spacer()
+            Picker(title, selection: $selection) {
+                ForEach(options, id: \.self) { Text(format($0)).tag($0) }
+            }
+            .labelsHidden().frame(width: 96)
+            .accessibilityIdentifier(id)
+        }
+    }
+}

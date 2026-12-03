@@ -75,7 +75,10 @@ public enum LegacyInstallationMigration {
             updates[destination] = old[source]
         }
         // An old opt-in only authorizes probes to the exact target it belonged to.
-        if let target = current["networkDashboard.qualityTarget"] as? String,
+        if current[QualityTargetPreferences.listKey] != nil {
+            updates.removeValue(forKey: QualityTargetPreferences.legacyKey)
+            updates.removeValue(forKey: "networkDashboard.qualityEnabled")
+        } else if let target = current["networkDashboard.qualityTarget"] as? String,
            target != old["networkDashboard.qualityTarget"] as? String {
             updates.removeValue(forKey: "networkDashboard.qualityEnabled")
         }

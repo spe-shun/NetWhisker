@@ -17,37 +17,6 @@ public struct NetworkTrafficRate: Equatable, Sendable {
     public let sampledAt: Date
 }
 
-public struct NetworkQualitySummary: Equatable, Sendable {
-    public let attempts: Int
-    public let successes: Int
-    public let lastLatencyMilliseconds: Double?
-    public let lastCheckedAt: Date?
-    public let lastSucceeded: Bool?
-    public var successRate: Double? { attempts == 0 ? nil : Double(successes) / Double(attempts) }
-
-    static let empty = Self(attempts: 0, successes: 0, lastLatencyMilliseconds: nil, lastCheckedAt: nil, lastSucceeded: nil)
-}
-
-struct QualityMeasurement {
-    let date: Date
-    let succeeded: Bool
-    let latency: Double
-}
-
-struct QualityWindow {
-    private var samples: [QualityMeasurement] = []
-
-    mutating func update(at now: Date, adding sample: QualityMeasurement? = nil) -> NetworkQualitySummary {
-        if let sample { samples.append(sample) }
-        let cutoff = now.addingTimeInterval(-3600)
-        samples.removeAll { $0.date <= cutoff || $0.date > now }
-        let last = samples.last
-        return NetworkQualitySummary(attempts: samples.count, successes: samples.count(where: \.succeeded),
-                                     lastLatencyMilliseconds: last.flatMap { $0.succeeded ? $0.latency : nil },
-                                     lastCheckedAt: last?.date, lastSucceeded: last?.succeeded)
-    }
-}
-
 @MainActor @Observable
 public final class NetworkDashboardModel {
     public private(set) var menuStatus: NetworkMenuStatus = .pending
@@ -55,8 +24,11 @@ public final class NetworkDashboardModel {
     public private(set) var traffic: NetworkTrafficRate?
     public private(set) var widgetTraffic: NetworkTrafficRate?
     public private(set) var trafficHistory: [NetworkTrafficRate] = []
+    public private(set) var qualityTargets: [NetworkQualityTarget]
+    public var qualityTarget: String { qualityTargets.first?.url.absoluteString ?? "" }
+    public var failedQualityTargets: [NetworkQualityTarget] { qualityTargets.filter(\.failedOnCurrentPath) }
     public private(set) var quality: NetworkQualitySummary = .empty
-    public private(set) var qualityTarget: String
+    public private(set) var qualityConfigurationRevision = 0
 
     public var environmentEnabled: Bool {
         didSet {
@@ -77,12 +49,43 @@ public final class NetworkDashboardModel {
     public var qualityEnabled: Bool {
         get { probeEnabled }
         set {
-            let enabled = newValue && Self.targetURL(qualityTarget) != nil
+            let enabled = newValue && !qualityTargets.isEmpty
             guard probeEnabled != enabled else { return }
             probeEnabled = enabled
             defaults.set(enabled, forKey: Keys.quality)
-            if !enabled { clearQuality() }
+            if !enabled { cancelProbes() }
             configure()
+        }
+    }
+
+    public static let qualityIntervalOptions = [15, 30, 60, 300, 900]
+    public static let qualityTimeoutOptions = [3, 5, 8, 15, 30]
+    public static let qualityConcurrencyOptions = [1, 2, 4]
+
+    public var qualityIntervalSeconds: Int {
+        didSet {
+            guard Self.qualityIntervalOptions.contains(qualityIntervalSeconds) else { qualityIntervalSeconds = oldValue; return }
+            guard qualityIntervalSeconds != oldValue else { return }
+            defaults.set(qualityIntervalSeconds, forKey: Keys.interval)
+            if nextRound != nil {
+                nextRound = now().addingTimeInterval(Double(qualityIntervalSeconds))
+                scheduleQualityWake()
+            }
+        }
+    }
+    public var qualityTimeoutSeconds: Int {
+        didSet {
+            guard Self.qualityTimeoutOptions.contains(qualityTimeoutSeconds) else { qualityTimeoutSeconds = oldValue; return }
+            if qualityTimeoutSeconds != oldValue { defaults.set(qualityTimeoutSeconds, forKey: Keys.timeout) }
+        }
+    }
+    public var qualityConcurrency: Int {
+        didSet {
+            guard Self.qualityConcurrencyOptions.contains(qualityConcurrency) else { qualityConcurrency = oldValue; return }
+            if qualityConcurrency != oldValue {
+                defaults.set(qualityConcurrency, forKey: Keys.concurrency)
+                dispatchProbes()
+            }
         }
     }
 
@@ -91,13 +94,15 @@ public final class NetworkDashboardModel {
         static let environment = "networkDashboard.environmentEnabled"
         static let traffic = "networkDashboard.trafficMode"
         static let quality = "networkDashboard.qualityEnabled"
-        static let target = "networkDashboard.qualityTarget"
+        static let interval = "networkDashboard.qualityIntervalSeconds"
+        static let timeout = "networkDashboard.qualityTimeoutSeconds"
+        static let concurrency = "networkDashboard.qualityConcurrency"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let readPath: (Bool) -> DashboardNetworkPath
     @ObservationIgnored private let readCounters: (String) -> TrafficCounters?
-    @ObservationIgnored private let request: @Sendable (URL) async throws -> Bool
+    @ObservationIgnored private let request: @Sendable (URL, Int) async throws -> Bool
     @ObservationIgnored private let makeObserver: (@escaping @Sendable () -> Void) -> (any DashboardNetworkObserving)?
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private var started = false
@@ -112,9 +117,11 @@ public final class NetworkDashboardModel {
     @ObservationIgnored private var widgetPathIdentity: [String]?
     @ObservationIgnored private var previousCounters: TrafficCounters?
     @ObservationIgnored private var activeInterval: Int?
-    @ObservationIgnored private var results = QualityWindow()
-    // The one-hour summary spans paths. The menu flag is scoped to the current path and target.
-    @ObservationIgnored private var failedOnCurrentPath = false
+    @ObservationIgnored private var windows: [UUID: QualityWindow] = [:]
+    @ObservationIgnored private var pending: [UUID] = []
+    @ObservationIgnored private var running: [UUID: (target: UUID, task: Task<Void, Never>)] = [:]
+    @ObservationIgnored private var nextRound: Date?
+    @ObservationIgnored private var nextWake: Date?
     @ObservationIgnored private var lastPathStatus: NWPath.Status?
 
     public convenience init(defaults: UserDefaults = .standard) {
@@ -124,7 +131,7 @@ public final class NetworkDashboardModel {
     }
 
     init(defaults: UserDefaults, readPath: @escaping (Bool) -> DashboardNetworkPath,
-         readCounters: @escaping (String) -> TrafficCounters?, request: @escaping @Sendable (URL) async throws -> Bool,
+         readCounters: @escaping (String) -> TrafficCounters?, request: @escaping @Sendable (URL, Int) async throws -> Bool,
          makeObserver: @escaping (@escaping @Sendable () -> Void) -> (any DashboardNetworkObserving)?, now: @escaping () -> Date) {
         self.defaults = defaults
         self.readPath = readPath
@@ -134,9 +141,18 @@ public final class NetworkDashboardModel {
         self.now = now
         environmentEnabled = defaults.object(forKey: Keys.environment) as? Bool ?? true
         trafficMode = TrafficSamplingMode(rawValue: defaults.string(forKey: Keys.traffic) ?? "") ?? .whileVisible
-        let storedTarget = defaults.string(forKey: Keys.target) ?? ""
-        qualityTarget = storedTarget
-        probeEnabled = defaults.bool(forKey: Keys.quality) && Self.targetURL(storedTarget) != nil
+        let targets = QualityTargetPreferences.load(from: defaults)
+        qualityTargets = targets
+        let wasEnabled = defaults.bool(forKey: Keys.quality)
+        probeEnabled = wasEnabled && !targets.isEmpty
+        if wasEnabled && targets.isEmpty { defaults.set(false, forKey: Keys.quality) }
+        func setting(_ key: String, options: [Int], fallback: Int) -> Int {
+            let value = defaults.integer(forKey: key)
+            return options.contains(value) ? value : fallback
+        }
+        qualityIntervalSeconds = setting(Keys.interval, options: Self.qualityIntervalOptions, fallback: 60)
+        qualityTimeoutSeconds = setting(Keys.timeout, options: Self.qualityTimeoutOptions, fallback: 8)
+        qualityConcurrency = setting(Keys.concurrency, options: Self.qualityConcurrencyOptions, fallback: 2)
     }
 
     deinit {
@@ -144,6 +160,7 @@ public final class NetworkDashboardModel {
         updateTask?.cancel()
         trafficTask?.cancel()
         qualityTask?.cancel()
+        for probe in running.values { probe.task.cancel() }
     }
 
     public func start() {
@@ -172,30 +189,67 @@ public final class NetworkDashboardModel {
 
     @discardableResult
     public func setQualityTarget(_ text: String) -> Bool {
-        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard value.isEmpty || Self.targetURL(value) != nil else { return false }
-        guard value != qualityTarget else { return true }
-        qualityTarget = value
-        defaults.set(value, forKey: Keys.target)
-        if value.isEmpty { qualityEnabled = false }
-        cancelProbe()
-        clearQuality()
-        configure()
-        return true
+        do {
+            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if let first = qualityTargets.first { removeQualityTarget(first.id) }
+            } else if let first = qualityTargets.first {
+                try updateQualityTarget(first.id, to: text)
+            } else {
+                try addQualityTarget(text)
+            }
+            return true
+        } catch { return false }
     }
 
-    static func targetURL(_ string: String) -> URL? {
-        guard let parts = URLComponents(string: string),
-              parts.scheme?.lowercased() == "https", let host = parts.host, !host.isEmpty,
-              parts.user == nil, parts.password == nil, parts.fragment == nil,
-              (parts.rangeOfPort == nil || (1...65535).contains(parts.port ?? 0))
-        else { return nil }
-        return parts.url
+    @discardableResult
+    public func addQualityTarget(_ text: String) throws -> UUID {
+        let url = try validatedURL(text)
+        let target = NetworkQualityTarget(id: UUID(), url: url)
+        qualityTargets.append(target)
+        qualityConfigurationRevision &+= 1
+        QualityTargetPreferences.save(qualityTargets, to: defaults)
+        if qualityEnabled { checkQualityTarget(target.id) }
+        return target.id
     }
+
+    public func updateQualityTarget(_ id: UUID, to text: String) throws {
+        guard let index = qualityTargets.firstIndex(where: { $0.id == id }) else { throw NetworkQualityTargetError.missingTarget }
+        let url = try validatedURL(text, excluding: id)
+        guard qualityTargets[index].url != url else { return }
+        cancelTarget(id)
+        windows[id] = nil
+        qualityTargets[index] = NetworkQualityTarget(id: id, url: url)
+        refreshQualitySummary()
+        qualityConfigurationRevision &+= 1
+        QualityTargetPreferences.save(qualityTargets, to: defaults)
+        if qualityEnabled { checkQualityTarget(id) }
+        configure()
+    }
+
+    public func removeQualityTarget(_ id: UUID) {
+        guard let index = qualityTargets.firstIndex(where: { $0.id == id }) else { return }
+        cancelTarget(id)
+        windows[id] = nil
+        qualityTargets.remove(at: index)
+        refreshQualitySummary()
+        qualityConfigurationRevision &+= 1
+        QualityTargetPreferences.save(qualityTargets, to: defaults)
+        if qualityTargets.isEmpty { qualityEnabled = false }
+        configure()
+    }
+
+    private func validatedURL(_ text: String, excluding id: UUID? = nil) throws -> URL {
+        guard let url = QualityTargetPreferences.canonicalURL(text, allowsBareDomain: true) else { throw NetworkQualityTargetError.invalidURL }
+        guard !qualityTargets.contains(where: { $0.url == url && $0.id != id }) else { throw NetworkQualityTargetError.duplicateURL }
+        return url
+    }
+
+    public func checkQualityTarget(_ id: UUID) { enqueueChecks([id]) }
+    public func checkAllQualityTargets() { enqueueChecks(qualityTargets.map(\.id)) }
 
     private var wantsTraffic: Bool { trafficMode == .always || (visible && trafficMode == .whileVisible) }
     private var keepWidgetSample: Bool { started && !sleeping && !visible && trafficMode == .whileVisible }
-    private var wantsPath: Bool { started && !sleeping && (environmentEnabled || wantsTraffic || probeEnabled) }
+    private var wantsPath: Bool { started && !sleeping && (environmentEnabled || wantsTraffic || probeEnabled || qualityTargets.contains(where: \.isChecking)) }
 
     private func updateMenuStatus() {
         let next: NetworkMenuStatus
@@ -203,7 +257,7 @@ public final class NetworkDashboardModel {
         else if !wantsPath { next = .paused }
         else {
             switch lastPathStatus {
-            case .satisfied: next = probeEnabled && failedOnCurrentPath ? .failed : .active
+            case .satisfied: next = probeEnabled && qualityTargets.contains(where: \.failedOnCurrentPath) ? .failed : .active
             case .unsatisfied: next = .offline
             default: next = .pending
             }
@@ -220,7 +274,8 @@ public final class NetworkDashboardModel {
             updateTask?.cancel()
             updateTask = nil
             stopTraffic(keepWidget: keepWidgetSample)
-            cancelProbe()
+            cancelProbes()
+            scheduleQualityWake()
             if environment != nil { environment = nil }
             if !sleeping { path = nil }
             updateMenuStatus()
@@ -256,7 +311,7 @@ public final class NetworkDashboardModel {
         }
         if let path, didChangeStatus || path.identity != next.identity || path.trafficInterface != next.trafficInterface {
             stopTraffic()
-            cancelProbe()
+            cancelProbes()
         }
         path = next
         updateServices()
@@ -270,12 +325,12 @@ public final class NetworkDashboardModel {
         } else {
             stopTraffic(keepWidget: keepWidgetSample)
         }
-        if probeEnabled, let target = Self.targetURL(qualityTarget) {
-            // An offline result is a valid failed attempt for this target.
-            if qualityTask == nil { startProbe(target) }
-        } else {
-            cancelProbe()
+        if probeEnabled, nextRound == nil {
+            nextRound = now().addingTimeInterval(Double(qualityIntervalSeconds))
+            checkAllQualityTargets()
         }
+        expireQualitySamples()
+        scheduleQualityWake()
         updateMenuStatus()
     }
 
@@ -331,44 +386,132 @@ public final class NetworkDashboardModel {
         trafficHistory.append(rate)
     }
 
-    private func cancelProbe() {
-        failedOnCurrentPath = false
-        qualityTask?.cancel()
-        qualityTask = nil
+    private func cancelTarget(_ id: UUID) {
+        pending.removeAll { $0 == id }
+        for probe in running.values where probe.target == id { probe.task.cancel() }
     }
 
-    private func clearQuality() {
-        results = QualityWindow()
-        if quality != .empty { quality = .empty }
-    }
-
-    private func startProbe(_ target: URL) {
-        quality = results.update(at: now())
-        let request = self.request
-        qualityTask = Task { [weak self] in
-            while !Task.isCancelled {
-                let clock = ContinuousClock()
-                let start = clock.now
-                let succeeded: Bool?
-                do { succeeded = try await request(target) }
-                catch is CancellationError { succeeded = nil }
-                catch let error as URLError where error.code == .cancelled { succeeded = nil }
-                catch { succeeded = false }
-                guard !Task.isCancelled else { return }
-                let elapsed = start.duration(to: clock.now).components
-                let milliseconds = Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15
-                if let succeeded { self?.recordProbe(succeeded: succeeded, milliseconds: milliseconds) }
-                do { try await Task.sleep(until: start.advanced(by: .seconds(60)), tolerance: .seconds(2), clock: clock) }
-                catch { return }
-                guard self != nil else { return }
-            }
+    private func cancelProbes() {
+        nextRound = nil
+        pending.removeAll()
+        for probe in running.values { probe.task.cancel() }
+        for i in qualityTargets.indices where qualityTargets[i].isChecking || qualityTargets[i].failedOnCurrentPath {
+            qualityTargets[i].isChecking = false
+            qualityTargets[i].failedOnCurrentPath = false
         }
     }
 
-    private func recordProbe(succeeded: Bool, milliseconds: Double) {
-        failedOnCurrentPath = !succeeded
-        updateMenuStatus()
+    private func enqueueChecks(_ ids: [UUID]) {
+        guard started, !sleeping else { return }
+        let requested = Set(ids)
+        for index in qualityTargets.indices where requested.contains(qualityTargets[index].id) && !qualityTargets[index].isChecking {
+            qualityTargets[index].isChecking = true
+            pending.append(qualityTargets[index].id)
+        }
+        if !watching && !pending.isEmpty { configure() }
+        dispatchProbes()
+    }
+
+    private func dispatchProbes() {
+        while running.count < qualityConcurrency, !pending.isEmpty {
+            let id = pending.removeFirst()
+            guard let target = qualityTargets.first(where: { $0.id == id }) else { continue }
+            let runID = UUID()
+            let request = self.request
+            let timeout = qualityTimeoutSeconds
+            let task = Task { [weak self] in
+                let clock = ContinuousClock()
+                let start = clock.now
+                let succeeded: Bool?
+                do {
+                    try Task.checkCancellation()
+                    succeeded = try await request(target.url, timeout)
+                } catch is CancellationError { succeeded = nil }
+                catch let error as URLError where error.code == .cancelled { succeeded = nil }
+                catch { succeeded = false }
+                let elapsed = start.duration(to: clock.now).components
+                let milliseconds = Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15
+                self?.finishProbe(runID, succeeded: succeeded, milliseconds: milliseconds)
+            }
+            running[runID] = (id, task)
+        }
+    }
+
+    private func finishProbe(_ runID: UUID, succeeded: Bool?, milliseconds: Double) {
+        guard let probe = running.removeValue(forKey: runID) else { return }
+        if !probe.task.isCancelled, let index = qualityTargets.firstIndex(where: { $0.id == probe.target }) {
+            qualityTargets[index].isChecking = false
+            if let succeeded {
+                let date = now()
+                qualityTargets[index].failedOnCurrentPath = !succeeded
+                qualityTargets[index].summary = windows[probe.target, default: QualityWindow()].update(
+                    at: date, adding: .init(date: date, succeeded: succeeded, latency: milliseconds))
+                refreshQualitySummary()
+            }
+        }
+        dispatchProbes()
+        configure()
+    }
+
+    private func refreshQualitySummary() {
+        var latest = NetworkQualitySummary.empty
+        var attempts = 0
+        var successes = 0
+        for target in qualityTargets {
+            let row = target.summary
+            attempts += row.attempts
+            successes += row.successes
+            if let date = row.lastCheckedAt, date >= latest.lastCheckedAt ?? .distantPast { latest = row }
+        }
+        let summary = NetworkQualitySummary(attempts: attempts, successes: successes,
+                                            lastLatencyMilliseconds: latest.lastLatencyMilliseconds,
+                                            lastCheckedAt: latest.lastCheckedAt, lastSucceeded: latest.lastSucceeded)
+        if summary != quality { quality = summary }
+    }
+
+    private func expireQualitySamples() {
         let date = now()
-        quality = results.update(at: date, adding: QualityMeasurement(date: date, succeeded: succeeded, latency: milliseconds))
+        var changed = false
+        for i in qualityTargets.indices {
+            let id = qualityTargets[i].id
+            guard let expiry = windows[id]?.nextExpiry, expiry <= date else { continue }
+            if let summary = windows[id]?.update(at: date) {
+                qualityTargets[i].summary = summary
+                changed = true
+                if summary.attempts == 0 { qualityTargets[i].failedOnCurrentPath = false }
+            }
+        }
+        if changed { refreshQualitySummary() }
+    }
+
+    // A single sleeping task drives all periodic rounds and individual sample expirations.
+    // A manually collected sample also ages out when periodic monitoring is off.
+    private func scheduleQualityWake() {
+        let expiry = windows.values.compactMap(\.nextExpiry).min()
+        let deadline = started && !sleeping ? [nextRound, expiry].compactMap { $0 }.min() : nil
+        guard nextWake != deadline else { return }
+        nextWake = deadline
+        qualityTask?.cancel()
+        qualityTask = nil
+        guard let deadline else { return }
+        let delay = max(0, deadline.timeIntervalSince(now()))
+        qualityTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay), tolerance: .milliseconds(500)) } catch { return }
+            self?.handleQualityWake()
+        }
+    }
+
+    func handleQualityWake() {
+        qualityTask?.cancel()
+        qualityTask = nil
+        nextWake = nil
+        guard started, !sleeping else { return }
+        if let nextRound, nextRound <= now() {
+            self.nextRound = now().addingTimeInterval(Double(qualityIntervalSeconds))
+            checkAllQualityTargets()
+        }
+        expireQualitySamples()
+        updateMenuStatus()
+        scheduleQualityWake()
     }
 }

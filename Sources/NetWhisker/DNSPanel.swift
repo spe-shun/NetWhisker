@@ -14,6 +14,7 @@ struct DNSPanel: View {
 
     private var compact: Bool { menuNavigation != nil }
     private var showingSettings: Bool { menuNavigation?.showsSettings == true }
+    @State private var showsQuerySettings = false
     @State private var draft: DomainDraft?
     @State private var scrollRequest: EditorScrollRequest?
     @FocusState private var editorFocused: Bool
@@ -50,6 +51,7 @@ struct DNSPanel: View {
                         DNSServiceHeader(model: model)
                             .padding(compact ? 12 : 18)
                             .background { MonitorSurface(accent: WhiskerPalette.accent) }
+                        querySettings
                         domainList
                     }
                     .padding(compact ? 12 : 22)
@@ -88,6 +90,26 @@ struct DNSPanel: View {
         .onReceive(NotificationCenter.default.publisher(for: .dnsPanelCancelRequested)) { _ in
             if compact { cancelOrClose() }
         }
+    }
+
+    private var querySettings: some View {
+        DisclosureGroup(isExpanded: $showsQuerySettings) {
+            VStack(spacing: 8) {
+                QuerySettingPicker(title: "解析超时", id: "dns-timeout", options: AppModel.dnsTimeoutOptions,
+                                   selection: $model.dnsTimeoutSeconds) { "\($0) 秒" }
+                    .help("每个域名等待 IPv4 和 IPv6 解析结果的最长时间")
+                QuerySettingPicker(title: "同时查询域名数", id: "dns-concurrency", options: AppModel.dnsConcurrencyOptions,
+                                   selection: $model.dnsConcurrency) { "\($0) 个" }
+            }
+            .controlSize(.small)
+            .padding(.top, 8)
+        } label: {
+            Label("查询设置", systemImage: "slider.horizontal.3")
+                .font(.subheadline.weight(.medium))
+        }
+        .padding(.horizontal, compact ? 12 : 18)
+        .padding(.vertical, compact ? 9 : 12)
+        .background { MonitorSurface() }
     }
 
     private var domainList: some View {

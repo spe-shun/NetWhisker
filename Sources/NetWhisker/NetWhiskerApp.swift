@@ -36,7 +36,6 @@ extension Notification.Name {
     private var finishing = false
     private var statusItem: NSStatusItem?
     private var displayedStatus: NetworkMenuStatus?
-    private var displayedFailureDate: Date?
     private var panel: StatusPanel?
     private var hostingView: NSHostingView<MenuConsole>?
     private var inspectionController: NSWindowController?
@@ -168,13 +167,17 @@ extension Notification.Name {
             let traffic = dashboard.traffic
             let lastTraffic = dashboard.widgetTraffic
             let quality = dashboard.quality
+            let showsQuality = dashboard.qualityEnabled || quality.attempts > 0
             let snapshot = NetworkWidgetSnapshot(environmentEnabled: dashboard.environmentEnabled,
                 trafficEnabled: dashboard.trafficMode != .off, qualityEnabled: dashboard.qualityEnabled,
                 environment: dashboard.environment?.serviceName ?? dashboard.environment?.interfaceName,
                 uploadBytesPerSecond: lastTraffic?.uploadBytesPerSecond, downloadBytesPerSecond: lastTraffic?.downloadBytesPerSecond,
                 sampledAt: lastTraffic?.sampledAt, successfulProbes: quality.attempts > 0 ? quality.successes : nil,
-                completedProbes: quality.attempts > 0 ? quality.attempts : nil, qualitySampledAt: quality.lastCheckedAt, updatedAt: Date())
-            widgetPublisher.publish(snapshot, isSamplingTraffic: traffic != nil)
+                completedProbes: quality.attempts > 0 ? quality.attempts : nil, qualitySampledAt: quality.lastCheckedAt, updatedAt: Date(),
+                qualityTargetCount: showsQuality ? dashboard.qualityTargets.count : nil,
+                qualityIntervalSeconds: dashboard.qualityEnabled ? dashboard.qualityIntervalSeconds : nil)
+            widgetPublisher.publish(snapshot, isSamplingTraffic: traffic != nil,
+                                    qualityConfiguration: showsQuality ? dashboard.qualityConfigurationRevision : nil)
             if let item = statusItem, let button = item.button {
                 let status = dashboard.menuStatus
                 let changedStatus = displayedStatus != status
@@ -193,17 +196,15 @@ extension Notification.Name {
                     button.font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
                     button.title = text
                 }
-                let label = "NetWhisker · " + MenuBarIcon.label(for: status)
-                let failureDate = status == .failed ? quality.lastCheckedAt : nil
-                if changedStatus || displayedFailureDate != failureDate {
-                    var help = label
-                    if let failureDate, let host = URL(string: dashboard.qualityTarget)?.host() {
-                        help += "（" + host + "，" + failureDate.formatted(date: .omitted, time: .standard) + "）"
-                    }
-                    button.toolTip = help
-                    displayedFailureDate = failureDate
+                let label: String
+                if status == .failed {
+                    label = "NetWhisker · \(dashboard.qualityTargets.count) 个网址中有 \(dashboard.qualityTargets.count(where: \.failedOnCurrentPath)) 个最近检测失败"
+                } else {
+                    label = "NetWhisker · " + MenuBarIcon.label(for: status)
                 }
-                if changedStatus || changedSpeed { button.setAccessibilityLabel(label + text) }
+                let changedLabel = button.toolTip != label
+                if changedLabel { button.toolTip = label }
+                if changedLabel || changedSpeed { button.setAccessibilityLabel(label + text) }
             }
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.observeReadings() }
@@ -284,7 +285,10 @@ extension Notification.Name {
     private func makeConsole(size: CGSize) -> MenuConsole {
         MenuConsole(model: model, dashboard: dashboard, navigation: navigation, login: loginItemSettings,
                     locationCredentials: locationCredentials, size: size,
-                    openMain: { [weak self] in self?.showManagement() }, close: { [weak self] in self?.closePanel() },
+                    openMain: { [weak self] page in
+                        self?.managementNavigation.selection = page
+                        self?.showManagement()
+                    }, close: { [weak self] in self?.closePanel() },
                     resize: { [weak self] in
                         guard let self, let frame = self.currentPanelFrame(), self.panel?.isVisible == true else { return }
                         self.updatePanel(frame: frame)

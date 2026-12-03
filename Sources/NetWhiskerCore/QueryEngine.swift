@@ -35,7 +35,15 @@ public struct DomainQueryResult: Sendable, Codable, Equatable {
 
 public protocol DomainQuerying: Sendable {
     func query(domain: String) async throws -> DomainQueryResult
+    func query(domain: String, dnsTimeout: TimeInterval) async throws -> DomainQueryResult
 }
+
+public extension DomainQuerying {
+    func query(domain: String, dnsTimeout: TimeInterval) async throws -> DomainQueryResult {
+        try await query(domain: domain)
+    }
+}
+
 public struct DNSAddressSnapshot: Sendable {
     public let addresses: [String]
     public let warnings: [String]
@@ -52,16 +60,21 @@ public struct QueryFailure: LocalizedError, Sendable {
 }
 
 public final class SystemDomainQueryEngine: DomainQuerying, Sendable {
-    private let resolver: any DNSAddressResolving
+    private let resolver: (any DNSAddressResolving)?
     private let router: any IPRouteLookingUp
     private let locator: any IPLocating
-    public init(resolver: any DNSAddressResolving = SystemDNSResolver(), router: any IPRouteLookingUp = SystemRouteLookup(), locator: any IPLocating = SystemIPLocationService()) {
+    public init(resolver: (any DNSAddressResolving)? = nil, router: any IPRouteLookingUp = SystemRouteLookup(), locator: any IPLocating = SystemIPLocationService()) {
         self.resolver = resolver; self.router = router; self.locator = locator
     }
     public func query(domain: String) async throws -> DomainQueryResult {
+        try await query(domain: domain, dnsTimeout: 7)
+    }
+
+    public func query(domain: String, dnsTimeout: TimeInterval) async throws -> DomainQueryResult {
         try Task.checkCancellation()
         let start = ContinuousClock.now
-        let snapshot = try await resolver.resolve(domain: domain)
+        let activeResolver = resolver ?? SystemDNSResolver(timeout: dnsTimeout)
+        let snapshot = try await activeResolver.resolve(domain: domain)
         try Task.checkCancellation()
         let addresses = Array(Set(snapshot.addresses)).sorted()
         guard !addresses.isEmpty else { throw QueryFailure("没有 IPv4 或 IPv6 记录") }

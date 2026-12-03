@@ -18,7 +18,7 @@ enum MenuBarIcon {
         switch status {
         case .active: "系统网络路径可用"
         case .pending: "网络路径状态待确认"
-        case .failed: "上次 HTTPS 目标检测失败"
+        case .failed: "有网址最近检测失败"
         case .offline: "系统无可用网络路径"
         case .paused: "网络监测已暂停"
         }

@@ -6,6 +6,7 @@ let package = Package(
     products: [.library(name: "NetWhiskerCore", targets: ["NetWhiskerCore"])],
     targets: [
         .target(name: "NetWhiskerCore"),
-        .testTarget(name: "NetWhiskerCoreTests", dependencies: ["NetWhiskerCore"])
+        .target(name: "WidgetShared", exclude: ["WhiskerMark.swift"]),
+        .testTarget(name: "NetWhiskerCoreTests", dependencies: ["NetWhiskerCore", "WidgetShared"])
     ]
 )

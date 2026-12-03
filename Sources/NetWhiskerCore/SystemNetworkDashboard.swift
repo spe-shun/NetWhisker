@@ -118,21 +118,22 @@ private final class QualityRedirectPolicy: NSObject, URLSessionTaskDelegate, @un
 }
 
 enum HTTPQualityProbe {
-    static func check(_ url: URL) async throws -> Bool {
-        try await check(url, configuration: .ephemeral)
+    static func check(_ url: URL, timeoutSeconds: Int) async throws -> Bool {
+        try await check(url, timeoutSeconds: timeoutSeconds, configuration: .ephemeral)
     }
 
-    static func check(_ url: URL, configuration config: URLSessionConfiguration) async throws -> Bool {
+    static func check(_ url: URL, timeoutSeconds: Int = 8, configuration config: URLSessionConfiguration) async throws -> Bool {
         config.urlCache = nil
         config.urlCredentialStorage = nil
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
-        config.timeoutIntervalForRequest = 5
-        config.timeoutIntervalForResource = 8
+        config.timeoutIntervalForRequest = TimeInterval(timeoutSeconds)
+        config.timeoutIntervalForResource = TimeInterval(timeoutSeconds)
         let session = URLSession(configuration: config, delegate: QualityRedirectPolicy(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = "HEAD"
+        request.timeoutInterval = TimeInterval(timeoutSeconds)
         let (_, response) = try await session.data(for: request)
         return (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
     }

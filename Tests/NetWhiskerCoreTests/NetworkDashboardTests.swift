@@ -23,23 +23,30 @@ private final class DashboardFixture {
     var path = DashboardNetworkPath(environment: .init(interfaceName: "en0", serviceName: "Wi-Fi", addresses: [],
                                                         gateways: [], dnsServers: []), trafficInterface: "en0", identity: ["A"])
     var counters: TrafficCounters? = .init(received: 10, sent: 20, uptime: 100)
+    var date = Date()
     let suite = "test.network.dashboard." + UUID().uuidString
     lazy var defaults = UserDefaults(suiteName: suite)!
     func model(request: @escaping @Sendable (URL) async throws -> Bool = { _ in Issue.record("Unexpected probe"); return false }) -> NetworkDashboardModel {
+        model(timedRequest: { url, _ in try await request(url) })
+    }
+
+    func model(timedRequest: @escaping @Sendable (URL, Int) async throws -> Bool) -> NetworkDashboardModel {
         NetworkDashboardModel(defaults: defaults, readPath: { includeEnvironment in
             self.reads.append(includeEnvironment)
             return self.path
         }, readCounters: {
             self.counterReads.append($0)
             return self.counters
-        }, request: request, makeObserver: { _ in self.observers += 1; return self.observer }, now: Date.init)
+        }, request: timedRequest, makeObserver: { _ in self.observers += 1; return self.observer }, now: { self.date })
     }
 }
 
 private actor DeferredDashboardProbes {
     private var awaiting: [URL: CheckedContinuation<Bool, Never>] = [:]
-    func probe(_ url: URL) async -> Bool {
-        await withCheckedContinuation { awaiting[url] = $0 }
+    private(set) var calls: [(URL, Int)] = []
+    func probe(_ url: URL, timeout: Int = 8) async -> Bool {
+        calls.append((url, timeout))
+        return await withCheckedContinuation { awaiting[url] = $0 }
     }
     func finish(_ url: URL, success: Bool) {
         awaiting.removeValue(forKey: url)?.resume(returning: success)
@@ -52,7 +59,7 @@ private final class DashboardProbeProtocol: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         guard let url = request.url, url.host == "quality.test", request.httpMethod == "HEAD",
-              let status = Int(url.lastPathComponent),
+              request.timeoutInterval == 15, let status = Int(url.lastPathComponent),
               let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil) else {
             client?.urlProtocol(self, didFailWithError: URLError(.badURL))
             return
@@ -267,8 +274,9 @@ struct NetworkDashboardTests {
         config.protocolClasses = [DashboardProbeProtocol.self]
         for status in [200, 204, 301, 401, 405, 503] {
             let url = URL(string: "https://quality.test/" + String(status))!
-            let success = try await HTTPQualityProbe.check(url, configuration: config)
+            let success = try await HTTPQualityProbe.check(url, timeoutSeconds: 15, configuration: config)
             #expect(success == (200..<300).contains(status))
+            #expect(config.timeoutIntervalForRequest == 15 && config.timeoutIntervalForResource == 15)
         }
     }
 
@@ -306,7 +314,257 @@ struct NetworkDashboardTests {
         for _ in 0..<100 where model.quality.attempts == 0 { try await Task.sleep(for: .milliseconds(5)) }
         #expect(model.quality.attempts == 1 && model.quality.successRate == 1 && model.quality.lastSucceeded == true)
         #expect(model.quality.lastLatencyMilliseconds != nil)
+        let completed = model.quality
         model.qualityEnabled = false
+        #expect(model.quality == completed)
+        f.date.addTimeInterval(3600)
+        model.handleQualityWake()
         #expect(model.quality == .empty)
+    }
+
+    @Test @MainActor func migratesSingleTargetAndPreservesItsConsentAndIdentity() throws {
+        for enabled in [false, true] {
+            let f = DashboardFixture()
+            defer { f.defaults.removePersistentDomain(forName: f.suite) }
+            f.defaults.set(" HTTPS://EXAMPLE.TEST:443 ", forKey: QualityTargetPreferences.legacyKey)
+            f.defaults.set(enabled, forKey: "networkDashboard.qualityEnabled")
+            let model = f.model()
+            let first = try #require(model.qualityTargets.first)
+            #expect(first.url.absoluteString == "https://example.test/" && model.qualityEnabled == enabled)
+            #expect(f.defaults.object(forKey: QualityTargetPreferences.legacyKey) == nil)
+            #expect(f.model().qualityTargets.first?.id == first.id)
+            model.removeQualityTarget(first.id)
+            #expect(f.model().qualityTargets.isEmpty && !f.model().qualityEnabled)
+        }
+        let f = DashboardFixture()
+        defer { f.defaults.removePersistentDomain(forName: f.suite) }
+        f.defaults.set("unapproved.test/health", forKey: QualityTargetPreferences.legacyKey)
+        f.defaults.set(true, forKey: "networkDashboard.qualityEnabled")
+        let model = f.model()
+        #expect(model.qualityTargets.isEmpty && !model.qualityEnabled)
+        try model.addQualityTarget("https://new.test")
+        #expect(!f.model().qualityEnabled)
+    }
+
+    @Test @MainActor func acceptsBareDomainsDuringEditingOnly() throws {
+        let f = DashboardFixture()
+        defer { f.defaults.removePersistentDomain(forName: f.suite) }
+        let model = f.model()
+        let id = try model.addQualityTarget(" Example.COM ")
+        #expect(model.qualityTarget == "https://example.com/")
+        #expect(throws: NetworkQualityTargetError.duplicateURL) { try model.addQualityTarget("https://EXAMPLE.com:443") }
+        try model.updateQualityTarget(id, to: "Example.com:8443/health?full=true")
+        #expect(model.qualityTarget == "https://example.com:8443/health?full=true")
+        #expect(throws: NetworkQualityTargetError.duplicateURL) { try model.addQualityTarget("https://example.com:8443/health?full=true") }
+        for value in ["http:", "http:443", "http:/host.test", "http://host.test", "ftp://host.test",
+                      "//example.com/path", "user@example.com", "https://user:pass@example.com/",
+                      "example.test/#section", "host.test:65536/path", "https://host.test:/path",
+                      "host.test:invalid/path", "host.test:0/path", "incomplete"] {
+            #expect(throws: NetworkQualityTargetError.invalidURL) { try model.addQualityTarget(value) }
+        }
+        #expect(!model.qualityEnabled)
+    }
+
+    @Test @MainActor func targetEditsUseCanonicalURLsAndKeepOtherSamples() async throws {
+        let f = DashboardFixture()
+        let model = f.model { url in url.host() != "bad.test" }
+        defer { model.stop(); f.defaults.removePersistentDomain(forName: f.suite) }
+        let bad = try model.addQualityTarget("HTTPS://BAD.Test:443")
+        let good = try model.addQualityTarget("https://other.test/Path?Name=a%2Fb")
+        #expect(throws: NetworkQualityTargetError.duplicateURL) { try model.addQualityTarget("https://bad.test/") }
+        #expect(throws: NetworkQualityTargetError.duplicateURL) { try model.updateQualityTarget(good, to: "https://BAD.test/") }
+        #expect(throws: NetworkQualityTargetError.invalidURL) { try model.updateQualityTarget(good, to: "https://user@bad.test/?x") }
+        #expect(throws: NetworkQualityTargetError.invalidURL) { try model.addQualityTarget("http://bad.test") }
+        #expect(f.model().qualityTargets.map(\.id) == [bad, good])
+        #expect(f.model().qualityTargets.last?.url.absoluteString == "https://other.test/Path?Name=a%2Fb")
+        model.start()
+        f.observer.lastPathStatus = .satisfied
+        model.refreshPath()
+        model.qualityEnabled = true
+        try await waitUntil { model.quality.attempts == 2 }
+        #expect(model.quality.successRate == 0.5 && model.failedQualityTargets.map(\.id) == [bad])
+        #expect(model.menuStatus == .failed && model.qualityTargets[0].summary.lastLatencyMilliseconds == nil)
+        let goodSummary = model.qualityTargets[1].summary
+        #expect(goodSummary.successRate == 1 && goodSummary.lastLatencyMilliseconds != nil)
+        let revision = model.qualityConfigurationRevision
+        try model.updateQualityTarget(good, to: "https://OTHER.test:443/Path?Name=a%2Fb")
+        #expect(model.qualityConfigurationRevision == revision)
+        try model.updateQualityTarget(bad, to: "https://fixed.test")
+        #expect(model.qualityTargets[0].summary == .empty && model.qualityTargets[1].summary == goodSummary)
+        try await waitUntil { model.quality.attempts == 2 }
+        #expect(model.quality.successes == 2 && model.menuStatus == .active)
+        let third = try model.addQualityTarget("https://third.test/")
+        try await waitUntil { model.quality.attempts == 3 }
+        model.removeQualityTarget(third)
+        #expect(model.quality.attempts == 2 && model.qualityTargets[1].summary == goodSummary)
+    }
+
+    @Test @MainActor func manualChecksRespectHotConcurrencyAndTimeoutAndCoalesce() async throws {
+        let f = DashboardFixture()
+        let control = DeferredDashboardProbes()
+        let model = f.model(timedRequest: { await control.probe($0, timeout: $1) })
+        defer { model.stop(); f.defaults.removePersistentDomain(forName: f.suite) }
+        let urls = (0..<6).map { URL(string: "https://check.test/\($0)")! }
+        for url in urls { try model.addQualityTarget(url.absoluteString) }
+        model.environmentEnabled = false
+        model.trafficMode = .off
+        model.start()
+        #expect(model.qualityIntervalSeconds == 60 && model.qualityTimeoutSeconds == 8 && model.qualityConcurrency == 2)
+        #expect(!model.qualityEnabled && f.observers == 0)
+        model.checkAllQualityTargets()
+        model.checkAllQualityTargets()
+        try await waitUntil { await control.calls.count == 2 }
+        #expect(Set(await control.calls.map(\.0)) == Set(urls.prefix(2)))
+        #expect(model.qualityTargets.allSatisfy { $0.isChecking })
+        model.qualityConcurrency = 1
+        model.qualityTimeoutSeconds = 3
+        await control.finish(urls[0], success: true)
+        try await waitUntil { model.quality.attempts == 1 }
+        #expect(await control.calls.count == 2)
+        model.qualityConcurrency = 4
+        try await waitUntil { await control.calls.count == 5 }
+        #expect(await control.calls.suffix(3).allSatisfy { $0.1 == 3 })
+        model.qualityConcurrency = 1
+        for url in urls[1...4] { await control.finish(url, success: url != urls[2]) }
+        try await waitUntil { await control.saw(urls[5]) }
+        await control.finish(urls[5], success: true)
+        try await waitUntil { model.quality.attempts == 6 }
+        #expect(model.quality.successes == 5 && !model.qualityEnabled && !model.qualityTargets.contains(where: \.isChecking))
+        #expect(model.menuStatus == .paused)
+        model.qualityIntervalSeconds = 900
+        model.qualityIntervalSeconds = 1
+        model.qualityTimeoutSeconds = 99
+        model.qualityConcurrency = 9
+        let restored = f.model()
+        #expect(restored.qualityIntervalSeconds == 900 && restored.qualityTimeoutSeconds == 3 && restored.qualityConcurrency == 1)
+        f.date.addTimeInterval(3600)
+        model.handleQualityWake()
+        #expect(model.quality == .empty && model.qualityTargets.allSatisfy { $0.summary == .empty })
+        #expect(await control.calls.count == 6)
+    }
+
+    @Test @MainActor func intervalChangesOnlyScheduleTheNextRound() async throws {
+        let f = DashboardFixture()
+        let model = f.model { _ in true }
+        defer { model.stop(); f.defaults.removePersistentDomain(forName: f.suite) }
+        let id = try model.addQualityTarget("https://clock.test/")
+        model.start()
+        model.qualityEnabled = true
+        try await waitUntil { model.quality.attempts == 1 }
+        f.date.addTimeInterval(10)
+        model.qualityIntervalSeconds = 300
+        f.date.addTimeInterval(50)
+        model.handleQualityWake()
+        #expect(!model.qualityTargets[0].isChecking && model.quality.attempts == 1)
+        model.checkQualityTarget(id)
+        try await waitUntil { model.quality.attempts == 2 }
+        f.date.addTimeInterval(250)
+        model.handleQualityWake()
+        try await waitUntil { model.quality.attempts == 3 }
+    }
+
+    @Test @MainActor func sleepAndPathChangesDropCancelledManualChecks() async throws {
+        let f = DashboardFixture()
+        let control = DeferredDashboardProbes()
+        let model = f.model { await control.probe($0) }
+        defer { model.stop(); f.defaults.removePersistentDomain(forName: f.suite) }
+        let urls = ["first", "second", "queued"].map { URL(string: "https://\($0).test/")! }
+        for url in urls { try model.addQualityTarget(url.absoluteString) }
+        model.start()
+        for sleep in [true, false] {
+            model.checkAllQualityTargets()
+            try await waitUntil { await control.calls.count == (sleep ? 2 : 4) }
+            if sleep { model.setSleeping(true) }
+            else {
+                f.path = .init(environment: f.path.environment, trafficInterface: "en0", identity: ["changed"])
+                model.refreshPath()
+            }
+            for url in urls.prefix(2) { await control.finish(url, success: false) }
+            try await waitUntil { !model.qualityTargets.contains(where: \.isChecking) }
+            model.setSleeping(false)
+        }
+        #expect(model.quality == .empty && model.failedQualityTargets.isEmpty)
+        #expect(await control.calls.count == 4)
+    }
+
+    @Test @MainActor func pausingSchedulePreservesHistoryUntilExpiryAndDropsInflightWork() async throws {
+        let f = DashboardFixture()
+        let control = DeferredDashboardProbes()
+        let model = f.model { await control.probe($0) }
+        defer { model.stop(); f.defaults.removePersistentDomain(forName: f.suite) }
+        let urls = ["one", "two"].map { URL(string: "https://\($0).test/")! }
+        for url in urls { try model.addQualityTarget(url.absoluteString) }
+        model.qualityConcurrency = 1
+        model.start()
+        f.observer.lastPathStatus = .satisfied
+        model.refreshPath()
+        model.qualityEnabled = true
+        try await waitUntil { await control.saw(urls[0]) }
+        await control.finish(urls[0], success: false)
+        try await waitUntil { await control.saw(urls[1]) }
+        #expect(model.menuStatus == .failed)
+        model.qualityEnabled = false
+        await control.finish(urls[1], success: false)
+        #expect(model.menuStatus == .active && model.failedQualityTargets.isEmpty)
+        #expect(model.quality.attempts == 1 && model.quality.successRate == 0)
+        #expect(model.qualityTargets[1].summary == .empty)
+        f.date.addTimeInterval(3599)
+        model.handleQualityWake()
+        #expect(model.quality.attempts == 1)
+        f.date.addTimeInterval(1)
+        model.handleQualityWake()
+        #expect(model.quality == .empty && model.qualityTargets.allSatisfy { $0.summary == .empty })
+        #expect(await control.calls.count == 2)
+    }
+
+    @Test @MainActor func timeoutAndSessionCancellationDoNotAbortTheRestOfTheQueue() async throws {
+        let f = DashboardFixture()
+        let model = f.model { url in
+            switch url.lastPathComponent {
+            case "timeout": throw URLError(.timedOut)
+            case "cancel": throw URLError(.cancelled)
+            default: return true
+            }
+        }
+        defer { model.stop(); f.defaults.removePersistentDomain(forName: f.suite) }
+        for path in ["timeout", "cancel", "ok"] { try model.addQualityTarget("quality.test/" + path) }
+        model.qualityConcurrency = 1
+        model.start()
+        model.checkAllQualityTargets()
+        try await waitUntil { !model.qualityTargets.contains(where: \.isChecking) }
+        #expect(model.qualityTargets.map { $0.summary.attempts } == [1, 0, 1])
+        #expect(model.qualityTargets.map { $0.summary.lastSucceeded } == [false, nil, true])
+        #expect(model.quality.successRate == 0.5)
+    }
+
+    @Test @MainActor func removesOnlyTheRequestedProbeInFlight() async throws {
+        let f = DashboardFixture()
+        let control = DeferredDashboardProbes()
+        let model = f.model { await control.probe($0) }
+        defer { model.stop(); f.defaults.removePersistentDomain(forName: f.suite) }
+        let first = URL(string: "https://first.test/")!
+        let second = URL(string: "https://second.test/")!
+        let firstID = try model.addQualityTarget(first.absoluteString)
+        let secondID = try model.addQualityTarget(second.absoluteString)
+        model.start()
+        model.checkQualityTarget(secondID)
+        try await waitUntil { await control.saw(second) }
+        #expect(await control.calls.map(\.0) == [second])
+        model.checkAllQualityTargets()
+        try await waitUntil { await control.saw(first) }
+        model.removeQualityTarget(firstID)
+        await control.finish(first, success: false)
+        await control.finish(second, success: true)
+        try await waitUntil { model.quality.attempts == 1 }
+        #expect(model.qualityTargets.map(\.id) == [secondID] && model.quality.successRate == 1)
+        #expect(await control.calls.count == 2)
+    }
+
+    @MainActor private func waitUntil(_ condition: () async -> Bool) async throws {
+        for _ in 0..<200 {
+            if await condition() { return }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        Issue.record("等待离线请求完成超时")
     }
 }

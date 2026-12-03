@@ -17,6 +17,19 @@ struct NetworkWidgetSnapshot: Codable, Equatable, Sendable {
     let completedProbes: Int?
     let qualitySampledAt: Date?
     let updatedAt: Date
+    // Older snapshots omit these two fields and already contain the success/attempt counts.
+    let qualityTargetCount: Int?
+    let qualityIntervalSeconds: Int?
+
+    var showsQuality: Bool { qualityEnabled || (completedProbes ?? 0) > 0 }
+
+    static let standardFreshness: TimeInterval = 15 * 60
+    var qualityFreshness: TimeInterval {
+        // A 15-minute schedule must have a chance to complete its next round.
+        let interval = min(900, max(0, qualityIntervalSeconds ?? 0))
+        return max(Self.standardFreshness, 2 * TimeInterval(interval))
+    }
+    var snapshotFreshness: TimeInterval { qualityEnabled ? qualityFreshness : Self.standardFreshness }
 
     static func read() -> Self? {
         CFPreferencesAppSynchronize(domain as CFString)

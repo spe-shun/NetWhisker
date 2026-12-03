@@ -105,7 +105,7 @@ struct DNSConfigurationTests {
         #expect(first.fingerprint != changed.fingerprint)
     }
 
-    @Test(arguments: [DNSWriteAction.loopback, .automatic])
+    @Test(arguments: DNSWriteAction.allCases)
     func changesOnlyServerAddresses(action: DNSWriteAction) {
         let session = MockDNSPreferencesSession()
         let result = DNSWriteTransaction.perform(session: session, serviceID: "stable-id", action: action)
@@ -114,8 +114,11 @@ struct DNSConfigurationTests {
         #expect(session.config["SearchDomains"] as? [String] == ["internal.example"])
         #expect(session.config["SupplementalMatchDomains"] as? [String] == ["corp.example"])
         #expect(session.config["ServerPort"] as? Int == 53)
-        if action == .loopback { #expect(session.config["ServerAddresses"] as? [String] == ["127.0.0.1"]) }
-        else { #expect(session.config["ServerAddresses"] == nil) }
+        switch action {
+        case .automatic: #expect(session.config["ServerAddresses"] == nil)
+        case .loopback: #expect(session.config["ServerAddresses"] as? [String] == ["127.0.0.1"])
+        case .dns114: #expect(session.config["ServerAddresses"] as? [String] == ["114.114.114.114"])
+        }
     }
 
     @Test func cancelledAuthorizationCannotWrite() {
@@ -143,13 +146,27 @@ struct DNSConfigurationTests {
         #expect(session.events.last == "unlock")
     }
 
-    @Test func controllerDetectsReadbackMismatch() async {
+    @Test(arguments: DNSWriteAction.allCases)
+    func controllerDetectsReadbackMismatch(action: DNSWriteAction) async {
         let controller = DNSConfigurationController(makeSession: { MockDNSPreferencesSession() }, readSnapshot: {
-            DNSConfigurationSnapshot(services: [NetworkServiceInfo(id: "id", name: "Wi-Fi", interfaceName: "en0", manualServers: ["8.8.8.8"])], resolvers: [])
+            DNSConfigurationSnapshot(services: [NetworkServiceInfo(id: "id", name: "Wi-Fi", interfaceName: "en0",
+                manualServers: ["114.114.114.114", "8.8.8.8"])], resolvers: [])
         })
-        let result = await controller.write(serviceID: "id", action: .loopback)
+        let result = await controller.write(serviceID: "id", action: action)
         #expect(result.status == .verificationFailed)
         #expect(result.snapshot != nil)
+    }
+
+    @Test func primary114PresetReportsSavedAddressAndActualDefaultResolver() async {
+        let service = NetworkServiceInfo(id: "wifi", name: "Wi-Fi", interfaceName: "en0", manualServers: ["114.114.114.114"])
+        let controller = DNSConfigurationController(makeSession: { MockDNSPreferencesSession() }, readSnapshot: {
+            DNSConfigurationSnapshot(services: [service], resolvers: [DNSResolver(id: "default", nameservers: ["127.0.0.1"])],
+                                     primaryServiceID: service.id)
+        }, readPrimaryServiceID: { service.id })
+        let result = await controller.writePrimary(serviceID: service.id, action: .dns114)
+        #expect(result.status == .applied)
+        #expect(result.message.contains("手动 DNS 已设为 114.114.114.114"))
+        #expect(result.message.contains("系统默认 DNS：127.0.0.1"))
     }
 
     @Test func successfulReadbackReportsRemainingVPNResolver() async {

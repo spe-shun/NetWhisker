@@ -136,7 +136,18 @@ public enum DNSConfigurationParser {
     }
 }
 
-public enum DNSWriteAction: Sendable, Equatable { case loopback, automatic }
+public enum DNSWriteAction: CaseIterable, Sendable, Equatable {
+    case automatic, loopback, dns114
+
+    public var manualServers: [String] {
+        switch self {
+        case .automatic: []
+        case .loopback: ["127.0.0.1"]
+        case .dns114: ["114.114.114.114"]
+        }
+    }
+}
+
 public enum DNSWriteStatus: Sendable, Equatable { case applied, cancelled, failed, savedButNotApplied, verificationFailed }
 public struct DNSWriteResult: Sendable {
     public let status: DNSWriteStatus
@@ -222,7 +233,7 @@ public final class DNSConfigurationController: DNSConfigurationProviding, Sendab
                 guard transaction.status == .applied else {
                     return DNSWriteResult(status: transaction.status, message: transaction.message, snapshot: snapshot)
                 }
-                let expected = action == .loopback ? ["127.0.0.1"] : []
+                let expected = action.manualServers
                 guard let service = snapshot.services.first(where: { $0.id == serviceID }), service.manualServers == expected else {
                     return DNSWriteResult(status: .verificationFailed, message: "系统已接受保存和应用请求，但回读的手动 DNS 与目标不一致。请检查当前配置。", snapshot: snapshot)
                 }
@@ -231,7 +242,7 @@ public final class DNSConfigurationController: DNSConfigurationProviding, Sendab
                         message: "DNS 已保存至「\(service.name)」。当前主网络服务已变化，请重新打开 DNS 菜单。", snapshot: snapshot)
                 }
                 let current = snapshot.defaultDNSServers.joined(separator: "、")
-                let message = action == .loopback ? "手动 DNS 已设为 127.0.0.1。" : "手动 DNS 地址已清空，搜索域等其他字段已保留。"
+                let message = expected.isEmpty ? "手动 DNS 地址已清空。" : "手动 DNS 已设为 \(expected.joined(separator: "、"))。"
                 return DNSWriteResult(status: .applied,
                     message: message + "系统已接受应用请求。" + (current.isEmpty ? "未读取到系统默认 DNS 地址。" : "系统默认 DNS：\(current)。"), snapshot: snapshot)
             } catch {
@@ -254,8 +265,12 @@ enum DNSWriteTransaction {
             try session.lock(); locked = true
             try validateTarget()
             var configuration = try session.configuration(serviceID: serviceID)
-            if action == .loopback { configuration[kSCPropNetDNSServerAddresses as String] = ["127.0.0.1"] }
-            else { configuration.removeValue(forKey: kSCPropNetDNSServerAddresses as String) }
+            let servers = action.manualServers
+            if servers.isEmpty {
+                configuration.removeValue(forKey: kSCPropNetDNSServerAddresses as String)
+            } else {
+                configuration[kSCPropNetDNSServerAddresses as String] = servers
+            }
             try session.setConfiguration(configuration, serviceID: serviceID)
             try validateTarget()
             try session.commit(); committed = true

@@ -138,15 +138,11 @@ private struct QuickDNSRow: View {
         guard let service = primaryService else { return [] }
         let serviceName = service.interfaceName.isEmpty ? service.name : service.name + " · " + service.interfaceName
         var items: [NativeMenuItem] = [.label(title: serviceName)]
-        for address in addresses { items.append(.label(title: address)) }
+        for address in addresses { items.append(.label(title: "系统 DNS：" + address)) }
         items.append(.separator)
-        items.append(.action(title: "设为 127.0.0.1", isSelected: service.manualServers == ["127.0.0.1"]) {
-            write(.loopback, serviceID: service.id)
-        })
-        items.append(.action(title: "恢复自动", isSelected: service.manualServers.isEmpty) {
-            write(.automatic, serviceID: service.id)
-        })
-        return items
+        return items + dnsPresetItems(for: service) { action in
+            write(action, serviceID: service.id)
+        }
     }
 
     private func write(_ action: DNSWriteAction, serviceID: String) {

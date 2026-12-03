@@ -138,14 +138,13 @@ struct DNSServiceHeader: View {
 
     private var dnsItems: [NativeMenuItem] {
         guard let service = selectedService else { return [.label(title: "无可用服务")] }
-        let serviceID = service.id
         return [
             .label(title: serviceLabel(service)),
             .label(title: "所选服务 DNS：" + manualConfiguration),
-            .separator,
-            .action(title: "设为 127.0.0.1") { Task { await model.writeDNS(.loopback, expectedServiceID: serviceID) } },
-            .action(title: "恢复自动") { Task { await model.writeDNS(.automatic, expectedServiceID: serviceID) } }
-        ]
+            .separator
+        ] + dnsPresetItems(for: service) { action in
+            Task { await model.writeDNS(action, expectedServiceID: service.id) }
+        }
     }
 
     private var resolverDetails: some View {
@@ -180,5 +179,16 @@ struct DNSServiceHeader: View {
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading).padding(16)
         }.frame(width: 330, height: 320)
+    }
+}
+
+@MainActor
+func dnsPresetItems(for service: NetworkServiceInfo, select: @escaping @MainActor (DNSWriteAction) -> Void) -> [NativeMenuItem] {
+    DNSWriteAction.allCases.map { action in
+        let servers = action.manualServers
+        return .action(title: servers.isEmpty ? "默认（自动）" : servers.joined(separator: "、"),
+                       isSelected: service.manualServers == servers) {
+            select(action)
+        }
     }
 }

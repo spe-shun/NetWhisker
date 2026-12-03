@@ -405,6 +405,22 @@ struct TrafficHistoryChart: View {
     var shadeDownload = false
 
     var body: some View {
+        TrafficHistoryPlot(history: history, shadeDownload: shadeDownload)
+            .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
+                AxisGridLine()
+                if let rate = value.as(Double.self) { AxisValueLabel { Text(MenuRate.format(rate)) } }
+            } }
+            .chartXAxis { AxisMarks(values: .automatic(desiredCount: 3)) { value in
+                if let date = value.as(Date.self) { AxisValueLabel { Text(date, format: .dateTime.minute().second()) } }
+            } }
+    }
+}
+
+struct TrafficHistoryPlot: View {
+    let history: [NetworkTrafficRate]
+    var shadeDownload = false
+
+    var body: some View {
         Chart(history, id: \.sampledAt) { sample in
             if shadeDownload {
                 AreaMark(x: .value("时间", sample.sampledAt), y: .value("下载", sample.downloadBytesPerSecond))
@@ -417,13 +433,6 @@ struct TrafficHistoryChart: View {
                     .lineStyle(StrokeStyle(lineWidth: 2, dash: direction == .upload ? [5, 3] : []))
             }
         }
-        .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
-            AxisGridLine()
-            if let rate = value.as(Double.self) { AxisValueLabel { Text(MenuRate.format(rate)) } }
-        } }
-        .chartXAxis { AxisMarks(values: .automatic(desiredCount: 3)) { value in
-            if let date = value.as(Date.self) { AxisValueLabel { Text(date, format: .dateTime.minute().second()) } }
-        } }
     }
 }
 

@@ -20,12 +20,8 @@ struct MenuConsole: View {
                     Text("已关闭").font(.caption).foregroundStyle(.secondary)
                         .accessibilityLabel("实时网速已关闭")
                 } else if dashboard.trafficHistory.count > 1 {
-                    TrafficHistoryChart(history: dashboard.trafficHistory)
-                        .chartXAxis(.hidden).chartYAxis(.hidden)
+                    MenuTrafficChart(history: dashboard.trafficHistory)
                         .frame(width: min(70, max(24, (size.width - 220) / 2)), height: 28)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("最近网速趋势")
-                        .accessibilityValue("\(dashboard.trafficHistory.count) 个样本")
                 }
                 Button(action: openMain) {
                     Image(systemName: "macwindow")
@@ -151,6 +147,33 @@ private struct QuickDNSRow: View {
             await model.writePrimaryDNS(action, expectedServiceID: serviceID)
             writeFeedback = model.writeMessage
         }
+    }
+}
+
+struct MenuTrafficChart: View {
+    let history: [NetworkTrafficRate]
+
+    var body: some View {
+        let peak = history.reduce(0.0) { max($0, $1.downloadBytesPerSecond, $1.uploadBytesPerSecond) }
+        let halfPeak = max(1, peak / 2)
+        let magnitude = pow(10.0, floor(log10(halfPeak)))
+        let middle = ceil(halfPeak / magnitude) * magnitude
+        let top = 2 * middle
+        let legend = "参考线从下到上为 0 B/s、\(MenuRate.format(middle))、\(MenuRate.format(top))"
+
+        TrafficHistoryPlot(history: history)
+            .chartXAxis(.hidden)
+            .chartYScale(domain: 0...top, range: .plotDimension(padding: 1))
+            .chartYAxis {
+                AxisMarks(position: .leading, values: [0, middle, top]) { _ in
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.75))
+                        .foregroundStyle(Color(nsColor: .labelColor).opacity(0.32))
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isImage)
+            .accessibilityLabel("最近网速趋势，\(history.count) 个样本。\(legend)")
+            .help(legend)
     }
 }
 

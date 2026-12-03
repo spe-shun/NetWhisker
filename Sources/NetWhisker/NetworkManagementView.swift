@@ -128,7 +128,7 @@ struct NetworkManagementView: View {
             else { disabledPage(.environment) { dashboard.environmentEnabled = true } }
         case .traffic:
             if dashboard.trafficMode != .off { TrafficPage(dashboard: dashboard) }
-            else { disabledPage(.traffic) { dashboard.trafficMode = .whileVisible } }
+            else { disabledPage(.traffic) { dashboard.trafficMode = .always } }
         case .quality:
             QualityPage(dashboard: dashboard)
         case .dns:
@@ -139,7 +139,7 @@ struct NetworkManagementView: View {
         case .modules:
             modulesPage
         case .settings:
-            SettingsView(settings: loginItemSettings, credentials: locationCredentials) { EmptyView() }
+            SettingsView(settings: loginItemSettings, credentials: locationCredentials)
                 .task { await loginItemSettings.refresh() }
         }
     }

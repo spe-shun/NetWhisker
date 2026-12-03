@@ -2,10 +2,6 @@ import SwiftUI
 import AppKit
 import NetWhiskerCore
 
-extension Notification.Name {
-    static let dnsPanelCancelRequested = Notification.Name("com.speshun.netwhisker.panel.cancel-requested")
-}
-
 @main
 @MainActor enum NetWhiskerApp {
     static func main() {
@@ -22,20 +18,18 @@ extension Notification.Name {
     }
 }
 
-/// Owns a screen-bounded native panel; result and error text only scroll inside it.
-/// Hiding the panel preserves its hosting view and any unfinished inline edit.
+/// Coordinates the menu bar panel and the full network management window.
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let model = AppModel(iconLoader: SiteIconLoader.shared, moduleDefaults: .standard)
     private let loginItemSettings = LoginItemSettings()
     private let locationCredentials = LocationCredentialSettings()
-    private let navigation = PanelNavigation()
     private let dashboard = NetworkDashboardModel()
     private let managementNavigation = ManagementNavigation()
     private let widgetPublisher = NetworkWidgetPublisher()
     private var managementWindow: NSWindow?
     private var finishing = false
     private var statusItem: NSStatusItem?
-    private var displayedStatus: NetworkMenuStatus?
+    private var menuBarDisplay = MenuBarDisplay()
     private var panel: StatusPanel?
     private var hostingView: NSHostingView<MenuConsole>?
     private var inspectionController: NSWindowController?
@@ -45,7 +39,8 @@ extension Notification.Name {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMainMenu()
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let length = dashboard.trafficMode == .always ? MenuBarDisplay.speedWidth : NSStatusItem.squareLength
+        let item = NSStatusBar.system.statusItem(withLength: length)
         if let button = item.button {
             button.target = self
             button.action = #selector(togglePanel(_:))
@@ -178,33 +173,16 @@ extension Notification.Name {
                 qualityIntervalSeconds: dashboard.qualityEnabled ? dashboard.qualityIntervalSeconds : nil)
             widgetPublisher.publish(snapshot, isSamplingTraffic: traffic != nil,
                                     qualityConfiguration: showsQuality ? dashboard.qualityConfigurationRevision : nil)
-            if let item = statusItem, let button = item.button {
+            if let item = statusItem {
                 let status = dashboard.menuStatus
-                let changedStatus = displayedStatus != status
-                if changedStatus {
-                    button.image = MenuBarIcon.image(for: status)
-                    displayedStatus = status
-                }
-                let text: String
-                if dashboard.trafficMode == .always, let traffic {
-                    text = " ↓" + MenuRate.format(traffic.downloadBytesPerSecond) + " ↑" + MenuRate.format(traffic.uploadBytesPerSecond)
-                } else { text = "" }
-                let changedSpeed = text != button.title
-                if changedSpeed {
-                    item.length = text.isEmpty ? NSStatusItem.squareLength : NSStatusItem.variableLength
-                    button.imagePosition = text.isEmpty ? .imageOnly : .imageLeading
-                    button.font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
-                    button.title = text
-                }
-                let label: String
+                let description: String
                 if status == .failed {
-                    label = "NetWhisker · \(dashboard.qualityTargets.count) 个网址中有 \(dashboard.qualityTargets.count(where: \.failedOnCurrentPath)) 个最近检测失败"
+                    description = "\(dashboard.qualityTargets.count) 个网址中有 \(dashboard.qualityTargets.count(where: \.failedOnCurrentPath)) 个最近检测失败"
                 } else {
-                    label = "NetWhisker · " + MenuBarIcon.label(for: status)
+                    description = MenuBarIcon.label(for: status)
                 }
-                let changedLabel = button.toolTip != label
-                if changedLabel { button.toolTip = label }
-                if changedLabel || changedSpeed { button.setAccessibilityLabel(label + text) }
+                menuBarDisplay.update(item, status: status, description: description,
+                                      showRates: dashboard.trafficMode == .always, traffic: traffic)
             }
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.observeReadings() }
@@ -250,8 +228,6 @@ extension Notification.Name {
         guard let frame = currentPanelFrame() else { return }
         if panel == nil { createPanel(frame: frame) }
         updatePanel(frame: frame)
-        model.refreshPresentationDate()
-        if navigation.showsSettings { Task { await loginItemSettings.refresh() } }
         NSApp.activate()
         panel?.makeKeyAndOrderFront(nil)
         updateVisibility()
@@ -260,39 +236,18 @@ extension Notification.Name {
     }
 
     @objc private func openSettings(_ sender: Any?) {
-        if managementWindow?.isKeyWindow == true && panel?.isVisible != true {
-            managementNavigation.selection = .settings
-            return
-        }
-        navigation.showsSettings = true
-        if panel?.isVisible != true {
-            togglePanel(nil)
-        } else {
-            Task { await loginItemSettings.refresh() }
-        }
+        managementNavigation.selection = .settings
+        showManagement()
     }
 
     private func currentPanelFrame() -> CGRect? {
-        let size: CGSize
-        if navigation.showsSettings { size = CGSize(width: 394, height: 482) }
-        else if navigation.showsDNSDetails && model.dnsEnabled { size = CGSize(width: 480, height: 560) }
-        else {
-            size = CGSize(width: 372, height: MenuConsole.homeHeight(model: model, dashboard: dashboard))
-        }
-        return PanelPlacement.frame(for: statusItem?.button, preferredSize: size)
+        PanelPlacement.frame(for: statusItem?.button, preferredSize: MenuConsole.preferredSize)
     }
 
     private func makeConsole(size: CGSize) -> MenuConsole {
-        MenuConsole(model: model, dashboard: dashboard, navigation: navigation, login: loginItemSettings,
-                    locationCredentials: locationCredentials, size: size,
-                    openMain: { [weak self] page in
-                        self?.managementNavigation.selection = page
-                        self?.showManagement()
-                    }, close: { [weak self] in self?.closePanel() },
-                    resize: { [weak self] in
-                        guard let self, let frame = self.currentPanelFrame(), self.panel?.isVisible == true else { return }
-                        self.updatePanel(frame: frame)
-                    })
+        MenuConsole(model: model, dashboard: dashboard, size: size,
+                    openMain: { [weak self] in self?.showManagement() },
+                    close: { [weak self] in self?.closePanel() })
     }
 
     private func createPanel(frame: CGRect) {
@@ -308,9 +263,7 @@ extension Notification.Name {
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.animationBehavior = .none
-        panel.onCancel = {
-            NotificationCenter.default.post(name: .dnsPanelCancelRequested, object: nil)
-        }
+        panel.onCancel = { [weak self] in self?.closePanel() }
 
         // A single native popover material provides a continuous backdrop without
         // refracting window edges behind the full panel. Controls may still use glass.
@@ -341,7 +294,6 @@ extension Notification.Name {
         globalEventMonitor = nil
         if let local { NSEvent.removeMonitor(local) }
         if let global { NSEvent.removeMonitor(global) }
-        // Do not replace the root view or end editing here: its draft survives hiding.
         panel?.orderOut(nil)
         updateVisibility()
     }
@@ -411,7 +363,7 @@ extension Notification.Name {
 
     func applicationDidBecomeActive(_ notification: Notification) {
         // Re-read changes made in System Settings when the user returns; no polling.
-        if panel?.isVisible == true && navigation.showsSettings {
+        if managementWindow?.isVisible == true && managementNavigation.selection == .settings {
             Task { await loginItemSettings.refresh() }
         }
     }

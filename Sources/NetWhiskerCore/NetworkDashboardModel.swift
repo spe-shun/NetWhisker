@@ -140,7 +140,7 @@ public final class NetworkDashboardModel {
         self.makeObserver = makeObserver
         self.now = now
         environmentEnabled = defaults.object(forKey: Keys.environment) as? Bool ?? true
-        trafficMode = TrafficSamplingMode(rawValue: defaults.string(forKey: Keys.traffic) ?? "") ?? .whileVisible
+        trafficMode = TrafficSamplingMode(rawValue: defaults.string(forKey: Keys.traffic) ?? "") ?? .always
         let targets = QualityTargetPreferences.load(from: defaults)
         qualityTargets = targets
         let wasEnabled = defaults.bool(forKey: Keys.quality)

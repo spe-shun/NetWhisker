@@ -5,7 +5,6 @@ import SwiftUI
 struct DomainResultRow: View {
     let row: DomainRow
     let model: AppModel
-    let isVisible: Bool
     let canEdit: Bool
     let edit: () -> Void
 
@@ -92,7 +91,6 @@ struct DomainResultRow: View {
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
-        .onChange(of: isVisible) { _, visible in if !visible { showQueryDetails = false } }
     }
 
     private func displayGroups(_ groups: [AddressGroup]) -> [(group: AddressGroup, addresses: ArraySlice<AddressResult>)] {
@@ -152,7 +150,6 @@ struct DomainResultRow: View {
 
 struct LocationNotice: View {
     let location: IPLocationResult
-    let isVisible: Bool
     @State private var showError = false
 
     var body: some View {
@@ -165,7 +162,6 @@ struct LocationNotice: View {
                     Text(location.text).font(.callout).textSelection(.enabled).padding(16).frame(maxWidth: 340)
                 }
         }.font(.caption).foregroundStyle(.secondary)
-            .onChange(of: isVisible) { _, visible in if !visible { showError = false } }
     }
 }
 

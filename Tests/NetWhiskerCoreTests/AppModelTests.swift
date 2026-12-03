@@ -40,6 +40,7 @@ private actor ModelConfigurationProvider: DNSConfigurationProviding {
     private var writeContinuation: CheckedContinuation<DNSWriteResult, Never>?
     private(set) var reads = 0
     private(set) var writes = 0
+    private(set) var writtenServiceID: String?
     init(server: String = "192.0.2.53") { snapshot = Self.makeSnapshot(server) }
     static func makeSnapshot(_ server: String) -> DNSConfigurationSnapshot {
         DNSConfigurationSnapshot(
@@ -62,9 +63,17 @@ private actor ModelConfigurationProvider: DNSConfigurationProviding {
     }
     func write(serviceID: String, action: DNSWriteAction) async -> DNSWriteResult {
         writes += 1
+        writtenServiceID = serviceID
         if holdWrites { return await withCheckedContinuation { writeContinuation = $0 } }
         return writeResult ?? DNSWriteResult(status: .applied, message: "已更新", snapshot: snapshot)
     }
+    func writePrimary(serviceID: String, action: DNSWriteAction) async -> DNSWriteResult {
+        guard snapshot.primaryService?.id == serviceID else {
+            return .init(status: .failed, message: DNSConfigurationError.primaryChanged.localizedDescription, snapshot: snapshot)
+        }
+        return await write(serviceID: serviceID, action: action)
+    }
+
 }
 
 @MainActor
@@ -181,6 +190,36 @@ struct AppModelTests {
             #expect(model.writeMessage == "网络服务已变化，请重新打开 DNS 设置。")
             #expect(!model.isWriting)
             #expect(await engine.calls.isEmpty)
+        }
+    }
+
+    @Test func primaryShortcutUsesLiveServiceWithoutChangingTheEditorSelection() async throws {
+        try await withStore { store, _ in
+            let provider = ModelConfigurationProvider()
+            let model = AppModel(engine: ControlledQueryEngine(), configurationProvider: provider, store: store)
+            let services = [NetworkServiceInfo(id: "wifi", name: "Wi-Fi", interfaceName: "en0"),
+                            NetworkServiceInfo(id: "lan", name: "Ethernet", interfaceName: "en7")]
+            func snapshot(_ id: String?) -> DNSConfigurationSnapshot {
+                .init(services: services, resolvers: [], primaryServiceID: id)
+            }
+            await provider.setSnapshot(snapshot("wifi"))
+            await model.refreshConfiguration()
+            model.selectedServiceID = "lan"
+            await model.writePrimaryDNS(.loopback, expectedServiceID: "wifi")
+            #expect(await provider.writtenServiceID == "wifi" && model.selectedServiceID == "lan")
+            await provider.setSnapshot(snapshot("lan"))
+            await model.writePrimaryDNS(.automatic, expectedServiceID: "wifi")
+            #expect(await provider.writes == 1 && model.configuration?.primaryService?.id == "lan")
+            #expect(model.writeMessage == DNSConfigurationError.primaryChanged.localizedDescription)
+            await model.writePrimaryDNS(.loopback, expectedServiceID: "wifi")
+            #expect(await provider.writes == 1 && model.selectedServiceID == "lan")
+            await provider.setSnapshot(snapshot(nil))
+            await model.refreshConfiguration()
+            await model.writePrimaryDNS(.loopback, expectedServiceID: "lan")
+            #expect(await provider.writes == 1)
+            model.dnsEnabled = false
+            await model.writePrimaryDNS(.loopback, expectedServiceID: "lan")
+            #expect(await provider.writes == 1)
         }
     }
 

@@ -1,184 +1,160 @@
 import Charts
-import SwiftUI
 import NetWhiskerCore
+import SwiftUI
 
 struct MenuConsole: View {
-    @Bindable var model: AppModel
-    @Bindable var dashboard: NetworkDashboardModel
-    @Bindable var navigation: PanelNavigation
-    let login: LoginItemSettings
-    let locationCredentials: LocationCredentialSettings
+    static let preferredSize = CGSize(width: 360, height: 112)
+
+    let model: AppModel
+    let dashboard: NetworkDashboardModel
     let size: CGSize
-    let openMain: (ManagementPage) -> Void
+    let openMain: () -> Void
     let close: () -> Void
-    let resize: () -> Void
 
     var body: some View {
-        Group {
-            if navigation.showsDNSDetails && model.dnsEnabled {
-                DNSPanel(model: model, menuNavigation: navigation, onClose: close)
-                    .opacity(navigation.showsSettings ? 0 : 1)
-                    .accessibilityHidden(navigation.showsSettings)
-                    .disabled(navigation.showsSettings)
-                    .allowsHitTesting(!navigation.showsSettings)
-                    .overlay {
-                        if navigation.showsSettings { settings }
-                    }
-            } else if navigation.showsSettings {
-                settings
-            } else {
-                VStack(spacing: 0) {
-                    HStack {
-                        WhiskerBadge(size: 26)
-                        Text("巡网猫").font(.headline)
-                        Spacer()
-                        Button { navigation.showsSettings = true } label: { Image(systemName: "slider.horizontal.3") }
-                            .buttonStyle(.plain).help("控制台设置").accessibilityLabel("控制台设置")
-                    }.padding(.horizontal, 18).padding(.vertical, 13)
-                    Divider()
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 12) {
-                            if dashboard.environmentEnabled {
-                                HStack {
-                                    Label(networkLabel, systemImage: "network")
-                                        .font(.subheadline.weight(.medium)).lineLimit(1)
-                                    Spacer()
-                                    if let interface = dashboard.environment?.interfaceName {
-                                        Text(interface).font(.caption.monospaced()).foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                            if dashboard.trafficMode != .off {
-                                HStack(spacing: 16) {
-                                    rate("下载", symbol: "arrow.down.left", color: WhiskerPalette.accent, value: dashboard.traffic?.downloadBytesPerSecond)
-                                    rate("上传", symbol: "arrow.up.right", color: .blue, value: dashboard.traffic?.uploadBytesPerSecond)
-                                    if dashboard.trafficHistory.count > 1 {
-                                        TrafficHistoryChart(history: dashboard.trafficHistory)
-                                            .chartXAxis(.hidden).chartYAxis(.hidden).frame(width: 75, height: 28)
-                                    }
-                                }
-                            }
-                            qualityLink
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 18)
-                        .padding(.top, 14)
-                        if model.dnsEnabled {
-                            DNSServiceHeader(model: model, openTools: { navigation.showsDNSDetails = true })
-                        }
-                    }.scrollBounceBehavior(.basedOnSize)
-                    Divider()
-                    HStack {
-                        Button { openMain(.overview) } label: { Label("打开监控概览", systemImage: "macwindow") }
-                            .buttonStyle(.glass)
-                        Spacer()
-                        NativeMenuButton(systemImage: "ellipsis.circle", accessibilityLabel: "更多",
-                                         items: [.action(title: "退出 NetWhisker") { NSApp.terminate(nil) }])
-                            .frame(width: 26, height: 26)
-                    }.padding(.horizontal, 14).padding(.vertical, 8)
-                }.onExitCommand(perform: close)
-            }
-        }
-        .frame(width: size.width, height: size.height, alignment: .top)
-        .onChange(of: Self.homeHeight(model: model, dashboard: dashboard)) { _, _ in resize() }
-        .onChange(of: navigation.showsDNSDetails) { _, _ in resize() }
-        .onChange(of: navigation.showsSettings) { _, active in
-            resize()
-            if active { Task { await login.refresh() } }
-        }
-        .onChange(of: model.dnsEnabled) { _, enabled in
-            if !enabled { navigation.showsDNSDetails = false }
-            resize()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .dnsPanelCancelRequested)) { _ in
-            guard !navigation.showsDNSDetails else { return }
-            if navigation.showsSettings { navigation.showsSettings = false } else { close() }
-        }
-    }
-
-    private var qualityLink: some View {
-        let total = dashboard.qualityTargets.count
-        let failed = dashboard.qualityTargets.count(where: \.failedOnCurrentPath)
-        let summary = dashboard.quality
-        return Button {
-            openMain(.quality)
-        } label: {
-            HStack(spacing: 7) {
-                Label("目标可用性", systemImage: "waveform.path.ecg")
-                Spacer(minLength: 4)
-                if dashboard.qualityEnabled || summary.attempts > 0 {
-                    if failed > 0 {
-                        Text("\(failed)/\(total) 异常").foregroundStyle(.orange)
-                    }
-                    if let rate = summary.successRate {
-                        Text("1 小时成功率 \(rate.formatted(.percent.precision(.fractionLength(0))))")
-                    } else {
-                        Text("等待样本")
-                    }
-                } else {
-                    Text(total == 0 ? "添加网址" : "\(total) 个网址 · 仅手动")
+        VStack(spacing: 0) {
+            HStack(spacing: size.width < 300 ? 6 : 12) {
+                rate("下载", symbol: "arrow.down.left", color: WhiskerPalette.accent, value: dashboard.traffic?.downloadBytesPerSecond)
+                rate("上传", symbol: "arrow.up.right", color: .blue, value: dashboard.traffic?.uploadBytesPerSecond)
+                if dashboard.trafficMode == .off {
+                    Text("已关闭").font(.caption).foregroundStyle(.secondary)
+                        .accessibilityLabel("实时网速已关闭")
+                } else if dashboard.trafficHistory.count > 1 {
+                    TrafficHistoryChart(history: dashboard.trafficHistory)
+                        .chartXAxis(.hidden).chartYAxis(.hidden)
+                        .frame(width: min(70, max(24, (size.width - 220) / 2)), height: 28)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("最近网速趋势")
+                        .accessibilityValue("\(dashboard.trafficHistory.count) 个样本")
                 }
-                Image(systemName: "chevron.forward").font(.caption.weight(.semibold))
-            }
-            .font(.subheadline).monospacedDigit().lineLimit(1)
-            .foregroundStyle(.secondary).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(dashboard.qualityEnabled ? "查看各网址的最新结果和最近一小时的请求成功率" : "定时检测已关闭，可打开网址列表手动检测")
-        .accessibilityIdentifier("open-quality-targets")
-    }
-
-    private var networkLabel: String {
-        guard let environment = dashboard.environment else { return "正在读取网络" }
-        guard let name = environment.serviceName ?? environment.interfaceName else { return "无活动网络" }
-        return name
-    }
-
-    static func homeHeight(model: AppModel, dashboard: NetworkDashboardModel) -> CGFloat {
-        var height: CGFloat = 138
-        if dashboard.environmentEnabled { height += 31 }
-        if dashboard.trafficMode != .off { height += 54 }
-        if model.dnsEnabled {
-            height += 52
-            if model.isWriting { height += 30 }
-            for message in [model.writeMessage, model.configurationError].compactMap({ $0 }) {
-                let text = (message as NSString).boundingRect(with: CGSize(width: 300, height: 240),
-                    options: [.usesLineFragmentOrigin, .usesFontLeading],
-                    attributes: [.font: NSFont.preferredFont(forTextStyle: .caption1)])
-                height += max(24, ceil(text.height) + 12)
-            }
-        }
-        return min(420, max(134, height))
-    }
-
-    private var settings: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button { navigation.showsSettings = false } label: {
-                Label("设置", systemImage: "chevron.left")
-            }.buttonStyle(.plain).font(.headline).padding(16)
-            SettingsView(settings: login, credentials: locationCredentials) {
-                Section("模块") {
-                    Toggle("网络环境", isOn: $dashboard.environmentEnabled)
-                    Picker("实时网速", selection: $dashboard.trafficMode) {
-                        Text("关闭").tag(TrafficSamplingMode.off)
-                        Text("窗口可见时").tag(TrafficSamplingMode.whileVisible)
-                        Text("常驻菜单栏").tag(TrafficSamplingMode.always)
-                    }
-                    Toggle("定时检测网址", isOn: $dashboard.qualityEnabled)
-                        .disabled(dashboard.qualityTargets.isEmpty)
-                        .help(dashboard.qualityTargets.isEmpty ? "请先在“目标可用性”中添加网址" : "定时检测已保存的网址")
-                    Toggle("DNS 工具", isOn: $model.dnsEnabled).disabled(model.isWriting)
+                Button(action: openMain) {
+                    Image(systemName: "macwindow")
+                        .frame(width: 24, height: 26).contentShape(Rectangle())
                 }
+                .buttonStyle(.plain).foregroundStyle(.secondary)
+                .accessibilityLabel("打开 NetWhisker").accessibilityIdentifier("menu-open-app")
+                .help("打开 NetWhisker")
             }
+            .padding(.horizontal, size.width < 300 ? 10 : 14)
+            .frame(maxHeight: .infinity)
+            Divider()
+            QuickDNSRow(model: model)
+                .padding(.horizontal, 14)
+                .frame(height: min(size.height * 0.43, 48))
         }
-        .onExitCommand { navigation.showsSettings = false }
+        .frame(width: size.width, height: size.height)
+        .onExitCommand(perform: close)
     }
 
     private func rate(_ title: String, symbol: String, color: Color, value: Double?) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 3) {
             Label(title, systemImage: symbol).font(.caption).foregroundStyle(color)
             Text(value.map(MenuRate.format) ?? "—")
                 .font(.system(size: 18, weight: .semibold, design: .rounded)).monospacedDigit()
-        }.frame(maxWidth: .infinity, alignment: .leading)
+                .lineLimit(1).minimumScaleFactor(0.76)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct QuickDNSRow: View {
+    let model: AppModel
+    @State private var writeFeedback: String?
+    @State private var showsFeedback = false
+
+    private var addresses: [String] { model.configuration?.defaultDNSServers ?? [] }
+    private var primaryService: NetworkServiceInfo? { model.configuration?.primaryService }
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Label("DNS", systemImage: "point.3.connected.trianglepath.dotted")
+                .font(.callout.weight(.medium)).fixedSize()
+            addressSummary
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("menu-dns-address")
+            if model.dnsEnabled {
+                if model.isWriting {
+                    ProgressView().controlSize(.mini).accessibilityLabel("正在保存 DNS")
+                } else if let feedback = writeFeedback {
+                    Button { showsFeedback.toggle() } label: {
+                        Image(systemName: "info.circle").frame(width: 20, height: 24)
+                    }
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                    .help(feedback).accessibilityLabel("DNS 操作结果，" + feedback)
+                    .popover(isPresented: $showsFeedback) {
+                        Text(feedback).font(.callout).textSelection(.enabled).padding(12).frame(maxWidth: 300)
+                    }
+                }
+                NativeMenuButton(title: "切换", systemImage: "chevron.down", accessibilityLabel: "切换当前网络 DNS",
+                                 items: menuItems)
+                    .frame(width: 51, height: 26)
+                    .padding(.leading, 5).padding(.trailing, 2)
+                    .background(WhiskerPalette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                    .disabled(primaryService == nil || model.configurationError != nil || model.isWriting)
+                    .help(primaryService.map { "切换 " + $0.name + " 的 DNS" } ?? "未能确认当前网络服务")
+            }
+        }
+        .onChange(of: primaryService?.id) {
+            writeFeedback = nil
+            showsFeedback = false
+        }
+        .onChange(of: model.dnsEnabled) {
+            writeFeedback = nil
+            showsFeedback = false
+        }
+    }
+
+    @ViewBuilder private var addressSummary: some View {
+        if !model.dnsEnabled {
+            Text("已关闭").font(.callout).foregroundStyle(.secondary)
+        } else if let error = model.configurationError {
+            Label("读取失败", systemImage: "exclamationmark.circle")
+                .font(.callout).foregroundStyle(.orange).help(error).accessibilityLabel(error)
+        } else if let first = addresses.first {
+            let allAddresses = addresses.joined(separator: "、")
+            ViewThatFits(in: .horizontal) {
+                Text(verbatim: allAddresses).fixedSize()
+                HStack(spacing: 4) {
+                    Text(verbatim: first).lineLimit(1).truncationMode(.middle)
+                    if addresses.count > 1 {
+                        Text("+\(addresses.count - 1)").font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary).fixedSize()
+                    }
+                }
+            }
+            .font(.callout.monospaced()).textSelection(.enabled)
+            .help("系统默认 DNS：\(allAddresses)\n特定域名或接口可能使用其他解析器。")
+            .accessibilityElement(children: .ignore).accessibilityLabel(allAddresses)
+            .accessibilityAddTraits(.isStaticText)
+        } else {
+            Text(model.isLoadingConfiguration ? "读取中…" : "未获取到地址")
+                .font(.callout).foregroundStyle(.secondary)
+                .help("系统当前未提供默认 DNS 地址")
+        }
+    }
+
+    private var menuItems: [NativeMenuItem] {
+        guard let service = primaryService else { return [] }
+        let serviceName = service.interfaceName.isEmpty ? service.name : service.name + " · " + service.interfaceName
+        var items: [NativeMenuItem] = [.label(title: serviceName)]
+        for address in addresses { items.append(.label(title: address)) }
+        items.append(.separator)
+        items.append(.action(title: "设为 127.0.0.1", isSelected: service.manualServers == ["127.0.0.1"]) {
+            write(.loopback, serviceID: service.id)
+        })
+        items.append(.action(title: "恢复自动", isSelected: service.manualServers.isEmpty) {
+            write(.automatic, serviceID: service.id)
+        })
+        return items
+    }
+
+    private func write(_ action: DNSWriteAction, serviceID: String) {
+        writeFeedback = nil
+        Task {
+            await model.writePrimaryDNS(action, expectedServiceID: serviceID)
+            writeFeedback = model.writeMessage
+        }
     }
 }
 

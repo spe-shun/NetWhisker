@@ -3,7 +3,7 @@ import NetWhiskerCore
 
 @MainActor
 enum PanelPlacement {
-    static func frame(for button: NSStatusBarButton?, preferredSize: CGSize = CGSize(width: 480, height: 560)) -> CGRect? {
+    static func frame(for button: NSStatusBarButton?, preferredSize: CGSize) -> CGRect? {
         let screens = NSScreen.screens
         guard !screens.isEmpty else { return nil }
         let pointer = NSEvent.mouseLocation

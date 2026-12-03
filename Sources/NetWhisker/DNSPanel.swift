@@ -2,93 +2,40 @@ import SwiftUI
 import AppKit
 import NetWhiskerCore
 
-@MainActor @Observable final class PanelNavigation {
-    var showsSettings = false
-    var showsDNSDetails = false
-}
-
 struct DNSPanel: View {
     @Bindable var model: AppModel
-    var menuNavigation: PanelNavigation?
-    var onClose: () -> Void = {}
-
-    private var compact: Bool { menuNavigation != nil }
-    private var showingSettings: Bool { menuNavigation?.showsSettings == true }
     @State private var showsQuerySettings = false
     @State private var draft: DomainDraft?
     @State private var scrollRequest: EditorScrollRequest?
     @FocusState private var editorFocused: Bool
 
     var body: some View {
-        VStack(spacing: 0) {
-            if let menuNavigation {
-                HStack(spacing: 10) {
-                    Button { menuNavigation.showsDNSDetails = false } label: {
-                        Label("DNS 工具", systemImage: "chevron.left")
-                            .font(.headline)
-                    }
-                    .buttonStyle(.plain).accessibilityLabel("返回控制台").help("返回控制台")
-                    Spacer()
-                    Button {
-                        Task { await model.refreshConfiguration() }
-                    } label: {
-                        Image(systemName: "arrow.clockwise").frame(width: 24, height: 24)
-                    }
-                    .disabled(model.isLoadingConfiguration || model.isWriting)
-                    .help("刷新配置").accessibilityLabel("刷新配置")
-                    Button { menuNavigation.showsSettings = true } label: {
-                        Image(systemName: "key").frame(width: 24, height: 24)
-                    }
-                    .help("IP 归属地设置").accessibilityLabel("IP 归属地设置").accessibilityIdentifier("location-settings")
+        ScrollViewReader { scroll in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    DNSServiceHeader(model: model)
+                        .padding(18)
+                        .background { MonitorSurface(accent: WhiskerPalette.accent) }
+                    querySettings
+                    domainList
                 }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 16).padding(.vertical, 9)
-                Divider()
+                .padding(22)
+                .frame(maxWidth: 900, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
-            ScrollViewReader { scroll in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: compact ? 10 : 14) {
-                        DNSServiceHeader(model: model)
-                            .padding(compact ? 12 : 18)
-                            .background { MonitorSurface(accent: WhiskerPalette.accent) }
-                        querySettings
-                        domainList
-                    }
-                    .padding(compact ? 12 : 22)
-                    .frame(maxWidth: 900, alignment: .leading)
-                    .frame(maxWidth: .infinity)
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .task(id: scrollRequest?.id) {
-                    guard let request = scrollRequest else { return }
-                    await Task.yield()
-                    guard !Task.isCancelled, !showingSettings else { return }
-                    scroll.scrollTo(request.target, anchor: .center)
-                    if request.focusEditor && draft?.id == request.target { editorFocused = true }
-                }
-            }
-            if compact {
-                Divider()
-                HStack(spacing: 8) {
-                    moreMenu
-                    Spacer()
-                    queryActions
-                }
-                .padding(.horizontal, 14).padding(.vertical, 8)
+            .scrollBounceBehavior(.basedOnSize)
+            .task(id: scrollRequest?.id) {
+                guard let request = scrollRequest else { return }
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                scroll.scrollTo(request.target, anchor: .center)
+                if request.focusEditor && draft?.id == request.target { editorFocused = true }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .onChange(of: showingSettings) { _, visible in
-            if visible {
-                editorFocused = false
-            } else {
-                model.refreshPresentationDate()
-                if let id = draft?.id { scrollRequest = EditorScrollRequest(target: id, focusEditor: true) }
-            }
-        }
-        .onExitCommand(perform: cancelOrClose)
-        .onReceive(NotificationCenter.default.publisher(for: .dnsPanelCancelRequested)) { _ in
-            if compact { cancelOrClose() }
+        .onExitCommand {
+            if draft?.confirmDeletion == true { setDeleteConfirmation(false) }
+            else if draft != nil { cancelEditing() }
         }
     }
 
@@ -107,8 +54,8 @@ struct DNSPanel: View {
             Label("查询设置", systemImage: "slider.horizontal.3")
                 .font(.subheadline.weight(.medium))
         }
-        .padding(.horizontal, compact ? 12 : 18)
-        .padding(.vertical, compact ? 9 : 12)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
         .background { MonitorSurface() }
     }
 
@@ -118,9 +65,10 @@ struct DNSPanel: View {
                 Label("域名", systemImage: "globe").font(.headline)
                 Text(model.rows.count.formatted()).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                 Spacer(minLength: 4)
-                if !compact { queryActions }
+                queryActions
+                moreMenu
             }
-            .padding(.horizontal, compact ? 14 : 18).padding(.vertical, compact ? 10 : 14)
+            .padding(.horizontal, 18).padding(.vertical, 14)
             Divider()
             if let draft, draft.entryID == nil {
                 editor.id(draft.id)
@@ -132,7 +80,7 @@ struct DNSPanel: View {
                 if draft?.entryID == row.id {
                     editor.id(row.id)
                 } else {
-                    DomainResultRow(row: row, model: model, isVisible: !showingSettings,
+                    DomainResultRow(row: row, model: model,
                                     canEdit: draft == nil, edit: { beginEditing(row.entry) })
                         .id(row.id)
                 }
@@ -140,12 +88,12 @@ struct DNSPanel: View {
             if model.rows.isEmpty && draft == nil {
                 Label("尚未添加域名", systemImage: "globe")
                     .font(.callout).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity).padding(.vertical, compact ? 22 : 34)
+                    .frame(maxWidth: .infinity).padding(.vertical, 34)
             }
             if let error = model.editingError { errorLabel(error) }
             if let error = model.queryStorageError { errorLabel(error) }
             ForEach(locationErrors, id: \.text) { location in
-                LocationNotice(location: location, isVisible: !showingSettings)
+                LocationNotice(location: location)
                     .padding(.horizontal, 14).padding(.vertical, 8)
             }
         }
@@ -156,13 +104,6 @@ struct DNSPanel: View {
         Label(message, systemImage: "exclamationmark.circle")
             .font(.callout).foregroundStyle(.red).textSelection(.enabled)
             .padding(.horizontal, 14).padding(.vertical, 8)
-    }
-
-    private func cancelOrClose() {
-        if showingSettings { menuNavigation?.showsSettings = false }
-        else if draft?.confirmDeletion == true { setDeleteConfirmation(false) }
-        else if draft != nil { cancelEditing() }
-        else { onClose() }
     }
 
     @ViewBuilder private var editor: some View {
@@ -227,9 +168,7 @@ struct DNSPanel: View {
         NativeMenuButton(systemImage: "ellipsis.circle", accessibilityLabel: "更多", items: [
             .action(title: "Proxycheck") { open("https://proxycheck.io") },
             .action(title: "DB-IP") { open("https://db-ip.com") },
-            .action(title: "BrowserLeaks", systemImage: "arrow.up.right.square") { open("https://browserleaks.com/ip") },
-            .separator,
-            .action(title: "退出 NetWhisker") { NSApplication.shared.terminate(nil) }
+            .action(title: "BrowserLeaks", systemImage: "arrow.up.right.square") { open("https://browserleaks.com/ip") }
         ])
         .frame(width: 26, height: 26).help("更多")
     }

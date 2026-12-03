@@ -235,7 +235,7 @@ public struct DomainRow: Identifiable, Sendable {
         if changed || configuration?.fingerprint != fingerprint { persistQueriesIfPresent() }
         configuration = snapshot
         if !snapshot.services.contains(where: { $0.id == selectedServiceID }) {
-            selectedServiceID = snapshot.services.first(where: { $0.isEnabled && $0.interfaceName == snapshot.primaryInterface })?.id ?? snapshot.services.first(where: { $0.isEnabled })?.id ?? snapshot.services.first?.id ?? ""
+            selectedServiceID = snapshot.primaryService?.id ?? snapshot.services.first(where: { $0.isEnabled })?.id ?? snapshot.services.first?.id ?? ""
         }
     }
     public func writeDNS(_ action: DNSWriteAction, expectedServiceID: String? = nil) async {
@@ -250,17 +250,36 @@ public struct DomainRow: Identifiable, Sendable {
             writeMessage = "网络服务已变化，请重新打开 DNS 设置。"
             return
         }
-        let serviceID = selectedServiceID
+        await applyDNS(action, serviceID: selectedServiceID, requirePrimary: false)
+    }
+
+    public func writePrimaryDNS(_ action: DNSWriteAction, expectedServiceID: String) async {
+        guard dnsEnabled, !isWriting else { return }
+        guard configuration?.primaryService?.id == expectedServiceID else {
+            writeMessage = DNSConfigurationError.primaryChanged.localizedDescription
+            return
+        }
+        await applyDNS(action, serviceID: expectedServiceID, requirePrimary: true)
+    }
+
+    private func applyDNS(_ action: DNSWriteAction, serviceID: String, requirePrimary: Bool) async {
         isWriting = true; writeMessage = nil
-        let result = await configurationProvider.write(serviceID: serviceID, action: action)
+        let result = if requirePrimary {
+            await configurationProvider.writePrimary(serviceID: serviceID, action: action)
+        } else {
+            await configurationProvider.write(serviceID: serviceID, action: action)
+        }
         // Supersede reads started before this transaction's readback.
         configurationGeneration = UUID(); isLoadingConfiguration = false
         if let snapshot = result.snapshot { accept(snapshot); configurationError = nil }
-        if result.status == .savedButNotApplied || result.status == .verificationFailed {
+        if result.status == .savedButNotApplied || result.status == .verificationFailed || (requirePrimary && result.snapshot == nil) {
             cancelAll()
             for index in rows.indices where rows[index].result != nil { rows[index].isStale = true }
             persistQueriesIfPresent()
-            if result.snapshot == nil { configuration = nil; configurationError = "DNS 可能已改变，但回读失败。请刷新配置。" }
+            if result.snapshot == nil {
+                configuration = nil
+                configurationError = requirePrimary ? "无法确认当前主网络的 DNS 配置。请刷新配置。" : "DNS 可能已改变，但回读失败。请刷新配置。"
+            }
         }
         writeMessage = result.message
         isWriting = false

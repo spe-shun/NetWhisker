@@ -41,6 +41,61 @@ struct DNSConfigurationTests {
         #expect(resolvers[3].interfaceName == "utun7")
     }
 
+    @Test func ordinaryDNSExcludesSplitDomainsAndOtherScopesAndPreservesOrder() {
+        let records: [DNSResolver] = [
+            .init(id: "split", domain: "home.example", interfaceName: "utun3", nameservers: ["172.16.0.1"], flags: "Supplemental"),
+            .init(id: "mdns", nameservers: ["224.0.0.251"], options: "mdns"),
+            .init(id: "main", nameservers: ["fe80::1%en0", "192.0.2.53", "2001:db8::53", "network-unavailable"]),
+            .init(id: "vpn-default", domain: ".", interfaceName: "utun3", nameservers: ["2001:db8:0:0::53", "192.0.2.54"]),
+            .init(id: "scoped", section: "按接口", interfaceName: "en0", nameservers: ["192.0.2.1"]),
+            .init(id: "by-service", section: "按服务", nameservers: ["192.0.2.2"])
+        ]
+        let snapshot = DNSConfigurationSnapshot(services: [], resolvers: records)
+        #expect(snapshot.defaultDNSServers == ["fe80::1%en0", "192.0.2.53", "2001:db8::53", "192.0.2.54"])
+        #expect(DNSConfigurationSnapshot(services: [], resolvers: [records[0], records[4]]).defaultDNSServers.isEmpty)
+    }
+
+    @Test func primaryRouteRequiresAnUnambiguousActiveServiceAcrossIPFamilies() {
+        let v4 = "State:/Network/Global/IPv4", v6 = "State:/Network/Global/IPv6"
+        let wifi = ["PrimaryService": "wifi", "PrimaryInterface": "en0"]
+        let work = ["PrimaryService": "work", "PrimaryInterface": "en0"]
+        #expect(SystemDNSReader.primaryRoute(in: [v6: wifi]).serviceID == "wifi")
+        #expect(SystemDNSReader.primaryRoute(in: [v4: wifi, v6: wifi]).serviceID == "wifi")
+        #expect(SystemDNSReader.primaryRoute(in: [v4: wifi, v6: work]).serviceID == nil)
+        #expect(SystemDNSReader.primaryRoute(in: [v4: wifi, v6: ["PrimaryInterface": "en7"]]).serviceID == nil)
+        #expect(SystemDNSReader.primaryRoute(in: [:]).serviceID == nil)
+        let services = [NetworkServiceInfo(id: "wifi", name: "Wi-Fi", interfaceName: "en0"),
+                        NetworkServiceInfo(id: "work", name: "Office", interfaceName: "en0"),
+                        NetworkServiceInfo(id: "off", name: "USB", interfaceName: "en7", isEnabled: false)]
+        #expect(DNSConfigurationSnapshot(services: services, resolvers: [], primaryInterface: "en0").primaryService == nil)
+        #expect(DNSConfigurationSnapshot(services: services, resolvers: [], primaryServiceID: "work").primaryService?.name == "Office")
+        #expect(DNSConfigurationSnapshot(services: services, resolvers: [], primaryServiceID: "off").primaryService == nil)
+    }
+
+    @Test(arguments: [1, 2, 3])
+    func stalePrimaryServiceIsRejectedBeforeAuthorizationAfterAuthorizationOrBeforeCommit(at comparison: Int) {
+        let session = MockDNSPreferencesSession()
+        var reads = 0
+        let result = DNSWriteTransaction.perform(session: session, serviceID: "wifi", action: .loopback) {
+            reads += 1
+            if reads == comparison { throw DNSConfigurationError.primaryChanged }
+        }
+        #expect(result.status == .failed && !session.events.contains("commit") && !session.events.contains("apply"))
+        #expect(reads == comparison)
+        if comparison == 1 { #expect(session.events.isEmpty) }
+        if comparison == 2 { #expect(session.events == ["authorize", "lock", "unlock"]) }
+    }
+
+    @Test func productionControllerRejectsStalePrimaryAndReturnsReplacementSnapshot() async {
+        let updated = DNSConfigurationSnapshot(services: [.init(id: "lan", name: "Ethernet", interfaceName: "en7")],
+                                               resolvers: [], primaryServiceID: "lan")
+        let controller = DNSConfigurationController(makeSession: { MockDNSPreferencesSession() },
+                                                   readSnapshot: { updated }, readPrimaryServiceID: { "lan" })
+        let result = await controller.writePrimary(serviceID: "wifi", action: .loopback)
+        #expect(result.status == .failed && result.snapshot?.primaryService?.id == "lan")
+        #expect(result.message == DNSConfigurationError.primaryChanged.localizedDescription)
+    }
+
     @Test func noDNSAndReadTimeDoNotInventChanges() {
         #expect(DNSConfigurationParser.parse("No DNS configuration available").isEmpty)
         let first = DNSConfigurationSnapshot(services: [], resolvers: [], readAt: Date(timeIntervalSince1970: 0))

@@ -75,6 +75,7 @@ struct NetworkDashboardTests {
     @Test @MainActor func menuUsesConfirmedPathAndActualCaptureMode() {
         let fixture = DashboardFixture()
         let model = fixture.model()
+        model.trafficMode = .whileVisible
         defer { model.stop(); fixture.defaults.removePersistentDomain(forName: fixture.suite) }
         model.start()
         #expect(model.menuStatus == .pending)
@@ -140,11 +141,29 @@ struct NetworkDashboardTests {
         #expect(model.menuStatus == .active && model.quality.successes == 1)
     }
 
+    @Test @MainActor func freshTrafficSamplingRunsInBackgroundAndHonorsPriorChoices() {
+        let f = DashboardFixture()
+        defer { f.defaults.removePersistentDomain(forName: f.suite) }
+        let model = f.model()
+        model.environmentEnabled = false
+        model.start()
+        #expect(model.trafficMode == .always && f.counterReads == ["en0"])
+        model.stop()
+        for choice in [TrafficSamplingMode.off, .whileVisible] {
+            model.trafficMode = choice
+            let restored = f.model()
+            restored.start()
+            #expect(restored.trafficMode == choice && f.counterReads == ["en0"])
+            restored.stop()
+        }
+    }
+
     @Test @MainActor func switchesReallyControlCaptureAndPersist() {
         let fixture = DashboardFixture()
         let model = fixture.model()
         defer { model.stop(); fixture.defaults.removePersistentDomain(forName: fixture.suite) }
-        #expect(model.trafficMode == .whileVisible)
+        #expect(model.trafficMode == .always)
+        model.trafficMode = .whileVisible
         #expect(!model.qualityEnabled)
         model.environmentEnabled = false
         model.start()
@@ -179,6 +198,7 @@ struct NetworkDashboardTests {
     @Test @MainActor func counterDeltasIgnoreResetsSleepAndHandoffs() {
         let f = DashboardFixture()
         let model = f.model()
+        model.trafficMode = .whileVisible
         defer { model.stop(); f.defaults.removePersistentDomain(forName: f.suite) }
         model.setWindowVisible(true)
         model.start()
@@ -216,6 +236,7 @@ struct NetworkDashboardTests {
     @Test @MainActor func widgetKeepsOnlyAValidPausedSample() {
         let f = DashboardFixture()
         let model = f.model()
+        model.trafficMode = .whileVisible
         defer { model.stop(); f.defaults.removePersistentDomain(forName: f.suite) }
         model.environmentEnabled = false
         model.setWindowVisible(true)

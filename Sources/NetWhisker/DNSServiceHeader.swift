@@ -3,54 +3,36 @@ import NetWhiskerCore
 
 struct DNSServiceHeader: View {
     @Bindable var model: AppModel
-    var openTools: (() -> Void)? = nil
     @State private var showResolvers = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let openTools {
-                HStack(spacing: 8) {
-                    Button(action: openTools) {
-                        HStack(spacing: 7) {
-                            Label("DNS 工具", systemImage: "point.3.connected.trianglepath.dotted")
-                                .font(.callout.weight(.medium))
-                            Image(systemName: "chevron.forward").font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                        }.contentShape(Rectangle())
-                    }.buttonStyle(.plain).help("查看 DNS 服务和域名查询")
-                    Spacer()
-                    Text(selectedService?.name ?? "未选择服务")
-                        .font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                    dnsSettingsButton
+            serviceSelection
+            Divider()
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
+                GridRow {
+                    Text("所选服务 DNS").foregroundStyle(.secondary)
+                    Text(verbatim: manualConfiguration)
+                        .lineLimit(1).truncationMode(.middle)
+                        .help(manualConfiguration).textSelection(.enabled)
                 }
-            } else {
-                serviceSelection
-                Divider()
-                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
-                    GridRow {
-                        Text("所选服务 DNS").foregroundStyle(.secondary)
-                        Text(verbatim: manualConfiguration)
-                            .lineLimit(1).truncationMode(.middle)
-                            .help(manualConfiguration).textSelection(.enabled)
-                    }
-                    GridRow {
-                        Text("系统 DNS 入口").foregroundStyle(.secondary)
-                        HStack(spacing: 6) {
-                            systemAddressSummary
-                            Button { showResolvers.toggle() } label: {
-                                Image(systemName: "info.circle")
-                                    .foregroundStyle(WhiskerPalette.accent)
-                                    .frame(minWidth: 20, minHeight: 20)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("查看 DNS 配置入口")
-                            .help("查看系统解析器及其适用的域名、接口")
-                            .popover(isPresented: $showResolvers) { resolverDetails }
+                GridRow {
+                    Text("系统 DNS 入口").foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        systemAddressSummary
+                        Button { showResolvers.toggle() } label: {
+                            Image(systemName: "info.circle")
+                                .foregroundStyle(WhiskerPalette.accent)
+                                .frame(minWidth: 20, minHeight: 20)
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("查看 DNS 配置入口")
+                        .help("查看系统解析器及其适用的域名、接口")
+                        .popover(isPresented: $showResolvers) { resolverDetails }
                     }
                 }
-                .font(.callout)
             }
+            .font(.callout)
             if model.isWriting {
                 HStack(spacing: 7) {
                     ProgressView().controlSize(.small)
@@ -69,9 +51,6 @@ struct DNSServiceHeader: View {
                 Text(error).font(.callout).foregroundStyle(.red).textSelection(.enabled)
             }
         }
-        .padding(.horizontal, openTools == nil ? 0 : 18)
-        .padding(.top, openTools == nil ? 0 : 8)
-        .padding(.bottom, openTools == nil ? 0 : 6)
     }
 
     private var serviceSelection: some View {

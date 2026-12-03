@@ -33,10 +33,9 @@ import NetWhiskerCore
     }
 }
 
-struct SettingsView<Modules: View>: View {
+struct SettingsView: View {
     let settings: LoginItemSettings
     let credentials: LocationCredentialSettings
-    @ViewBuilder var modules: () -> Modules
 
     var body: some View {
         Form {
@@ -54,7 +53,6 @@ struct SettingsView<Modules: View>: View {
             Section("启动") {
                 LoginItemControls(settings: settings)
             }
-            modules()
         }
         .formStyle(.grouped)
         .toggleStyle(.switch)

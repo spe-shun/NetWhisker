@@ -19,9 +19,12 @@ struct MenuConsole: View {
                 if dashboard.trafficMode == .off {
                     Text("已关闭").font(.caption).foregroundStyle(.secondary)
                         .accessibilityLabel("实时网速已关闭")
-                } else if dashboard.trafficHistory.count > 1 {
-                    MenuTrafficChart(history: dashboard.trafficHistory)
-                        .frame(width: min(70, max(24, (size.width - 220) / 2)))
+                } else {
+                    let history = dashboard.menuTrafficHistory
+                    if history.count > 1 {
+                        MenuTrafficChart(history: history)
+                            .frame(width: min(70, max(24, (size.width - 220) / 2)))
+                    }
                 }
                 Button(action: openMain) {
                     Image(systemName: "macwindow")
@@ -160,6 +163,8 @@ struct MenuTrafficChart: View {
         let middle = ceil(halfPeak / magnitude) * magnitude
         let top = 2 * middle
         let topLabel = MenuRate.format(top)
+        let end = history.last?.sampledAt ?? .now
+        let start = end.addingTimeInterval(-NetworkDashboardModel.menuTrafficHistoryDuration)
         let legend = "参考线从下到上为 0 B/s、\(MenuRate.format(middle))、\(topLabel)"
 
         VStack(alignment: .trailing, spacing: 2) {
@@ -172,7 +177,7 @@ struct MenuTrafficChart: View {
             .foregroundStyle(.secondary)
             .accessibilityHidden(true)
 
-            TrafficHistoryPlot(history: history)
+            TrafficHistoryPlot(history: history, window: start...end)
                 .chartXAxis(.hidden)
                 .chartYScale(domain: 0...top, range: .plotDimension(padding: 1))
                 .chartYAxis {
@@ -185,8 +190,8 @@ struct MenuTrafficChart: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isImage)
-        .accessibilityLabel("最近网速趋势，\(history.count) 个样本。\(legend)")
-        .help(legend)
+        .accessibilityLabel("最近 1 分钟网速趋势，\(history.count) 个样本。\(legend)")
+        .help("最近 1 分钟\n" + legend)
     }
 }
 

@@ -19,12 +19,22 @@ public struct NetworkTrafficRate: Equatable, Sendable {
 
 @MainActor @Observable
 public final class NetworkDashboardModel {
+    public static let trafficHistoryDuration: TimeInterval = 600
+    public static let menuTrafficHistoryDuration: TimeInterval = 60
+    private static let maximumTrafficGap: TimeInterval = 15
+
     public private(set) var menuStatus: NetworkMenuStatus = .pending
     public let environmentInspector: NetworkEnvironmentInspector
     public private(set) var environment: NetworkEnvironmentSnapshot?
     public private(set) var traffic: NetworkTrafficRate?
     public private(set) var widgetTraffic: NetworkTrafficRate?
     public private(set) var trafficHistory: [NetworkTrafficRate] = []
+    public var menuTrafficHistory: [NetworkTrafficRate] {
+        guard let latest = trafficHistory.last else { return [] }
+        let cutoff = latest.sampledAt.addingTimeInterval(-Self.menuTrafficHistoryDuration)
+        guard let expired = trafficHistory.lastIndex(where: { $0.sampledAt < cutoff }) else { return trafficHistory }
+        return Array(trafficHistory[trafficHistory.index(after: expired)...])
+    }
     public private(set) var qualityTargets: [NetworkQualityTarget]
     public var qualityTarget: String { qualityTargets.first?.url.absoluteString ?? "" }
     public var failedQualityTargets: [NetworkQualityTarget] { qualityTargets.filter(\.failedOnCurrentPath) }
@@ -401,7 +411,7 @@ public final class NetworkDashboardModel {
         defer { previousCounters = current }
         guard let current, let previous = previousCounters, current.interfaceIndex == previous.interfaceIndex,
               current.received >= previous.received, current.sent >= previous.sent,
-              current.uptime > previous.uptime, current.uptime - previous.uptime <= 15 else {
+              current.uptime > previous.uptime, current.uptime - previous.uptime <= Self.maximumTrafficGap else {
             traffic = nil
             clearWidgetTraffic()
             trafficHistory = []
@@ -414,7 +424,19 @@ public final class NetworkDashboardModel {
         traffic = rate
         widgetTraffic = rate
         widgetPathIdentity = path?.identity
-        if trafficHistory.count == 30 { trafficHistory.removeFirst() }
+        appendTrafficSample(rate)
+    }
+
+    private func appendTrafficSample(_ rate: NetworkTrafficRate) {
+        if let latest = trafficHistory.last {
+            let wallTimeElapsed = rate.sampledAt.timeIntervalSince(latest.sampledAt)
+            if wallTimeElapsed <= 0 || wallTimeElapsed > Self.maximumTrafficGap {
+                trafficHistory = []
+            }
+        }
+        let cutoff = rate.sampledAt.addingTimeInterval(-Self.trafficHistoryDuration)
+        let expired = trafficHistory.prefix { $0.sampledAt < cutoff }.count
+        if expired > 0 { trafficHistory.removeFirst(expired) }
         trafficHistory.append(rate)
     }
 

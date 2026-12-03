@@ -405,19 +405,32 @@ struct TrafficHistoryChart: View {
     var shadeDownload = false
 
     var body: some View {
-        TrafficHistoryPlot(history: history, shadeDownload: shadeDownload)
+        let end = history.last?.sampledAt ?? .now
+        let duration = NetworkDashboardModel.trafficHistoryDuration
+        let start = end.addingTimeInterval(-duration)
+        let midpoint = end.addingTimeInterval(-duration / 2)
+        TrafficHistoryPlot(history: history, window: start...end, shadeDownload: shadeDownload)
             .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
                 AxisGridLine()
                 if let rate = value.as(Double.self) { AxisValueLabel { Text(MenuRate.format(rate)) } }
             } }
-            .chartXAxis { AxisMarks(values: .automatic(desiredCount: 3)) { value in
-                if let date = value.as(Date.self) { AxisValueLabel { Text(date, format: .dateTime.minute().second()) } }
-            } }
+            .chartXAxis {
+                AxisMarks(values: [start, midpoint, end]) { value in
+                    if let date = value.as(Date.self) {
+                        let minutes = Int((end.timeIntervalSince(date) / 60).rounded())
+                        let anchor: UnitPoint = date == start ? .topLeading : date == end ? .topTrailing : .top
+                        AxisValueLabel(anchor: anchor) {
+                            Text(minutes == 0 ? "现在" : "\(minutes) 分钟前")
+                        }
+                    }
+                }
+            }
     }
 }
 
 struct TrafficHistoryPlot: View {
     let history: [NetworkTrafficRate]
+    let window: ClosedRange<Date>
     var shadeDownload = false
 
     var body: some View {
@@ -433,6 +446,7 @@ struct TrafficHistoryPlot: View {
                     .lineStyle(StrokeStyle(lineWidth: 2, dash: direction == .upload ? [5, 3] : []))
             }
         }
+        .chartXScale(domain: window, range: .plotDimension)
     }
 }
 

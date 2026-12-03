@@ -293,10 +293,11 @@ struct NetworkDashboardTests {
         model.sampleTraffic(interface: "en0")
         #expect(model.trafficHistory.isEmpty && model.traffic == nil)
         for n in 1...40 {
+            f.date = f.date.addingTimeInterval(1)
             f.counters = .init(interfaceIndex: 1, received: UInt64(n), sent: UInt64(n), uptime: 103 + Double(n))
             model.sampleTraffic(interface: "en0")
         }
-        #expect(model.trafficHistory.count == 30)
+        #expect(model.trafficHistory.count == 40)
         f.counters = .init(interfaceIndex: 1, received: 9999, sent: 9999, uptime: 501)
         model.sampleTraffic(interface: "en0")
         #expect(model.traffic == nil)
@@ -314,6 +315,62 @@ struct NetworkDashboardTests {
         #expect(f.counterReads.last == "en7")
         model.setWindowVisible(false)
         #expect(model.trafficHistory.isEmpty && model.traffic == nil)
+    }
+
+    @Test @MainActor func trafficWindowsKeepOnlySamplesWithinTheirTimeLimits() {
+        let f = DashboardFixture()
+        let start = f.date
+        let model = f.model()
+        defer { model.stop(); f.defaults.removePersistentDomain(forName: f.suite) }
+        model.start()
+
+        func sample(at second: Int) {
+            f.date = start.addingTimeInterval(Double(second))
+            f.counters = .init(interfaceIndex: 1, received: UInt64(30 + second), sent: UInt64(50 + second),
+                               uptime: 102 + Double(second))
+            model.sampleTraffic(interface: "en0")
+        }
+
+        let offsets = [0, 1] + Array(stride(from: 12, through: 540, by: 12)) + [541, 552, 565, 580, 591, 600]
+        for offset in offsets { sample(at: offset) }
+        let times = offsets.map { start.addingTimeInterval(Double($0)) }
+        #expect(model.trafficHistory.map(\.sampledAt) == times)
+        #expect(model.menuTrafficHistory.map(\.sampledAt) == Array(times.suffix(7)))
+
+        sample(at: 601)
+        let updated = times + [f.date]
+        #expect(model.trafficHistory.map(\.sampledAt) == Array(updated.dropFirst()))
+        #expect(model.menuTrafficHistory.map(\.sampledAt) == Array(updated.suffix(7)))
+    }
+
+    @Test @MainActor func trafficHistoryStartsOverAfterWallClockDiscontinuities() {
+        let f = DashboardFixture()
+        let start = f.date
+        let model = f.model()
+        defer { model.stop(); f.defaults.removePersistentDomain(forName: f.suite) }
+        model.start()
+
+        func sample(at second: TimeInterval, tick: Int) {
+            f.date = start.addingTimeInterval(second)
+            f.counters = .init(interfaceIndex: 1, received: UInt64(10 + 20 * tick), sent: UInt64(20 + 20 * tick),
+                               uptime: 100 + 2 * Double(tick))
+            model.sampleTraffic(interface: "en0")
+        }
+
+        sample(at: 0, tick: 1)
+        sample(at: 2, tick: 2)
+        #expect(model.trafficHistory.count == 2)
+
+        sample(at: -60, tick: 3)
+        #expect(model.trafficHistory.map(\.sampledAt) == [f.date])
+        #expect(model.traffic?.downloadBytesPerSecond == 10)
+
+        sample(at: -58, tick: 4)
+        #expect(model.trafficHistory.count == 2)
+
+        sample(at: 60, tick: 5)
+        #expect(model.trafficHistory.map(\.sampledAt) == [f.date])
+        #expect(model.menuTrafficHistory == model.trafficHistory)
     }
 
     @Test @MainActor func widgetKeepsOnlyAValidPausedSample() {

@@ -77,7 +77,7 @@ public final class SystemDomainQueryEngine: DomainQuerying, Sendable {
         let snapshot = try await activeResolver.resolve(domain: domain)
         try Task.checkCancellation()
         let addresses = Array(Set(snapshot.addresses)).sorted()
-        guard !addresses.isEmpty else { throw QueryFailure("没有 IPv4 或 IPv6 记录") }
+        guard !addresses.isEmpty else { throw QueryFailure(NSLocalizedString("没有 IPv4 或 IPv6 记录", comment: "")) }
         let results = try await withThrowingTaskGroup(of: AddressResult.self) { group in
             var next = addresses.makeIterator()
             for _ in 0..<min(3, addresses.count) {
@@ -121,7 +121,7 @@ public struct SystemDNSResolver: DNSAddressResolving {
         let (v4, v6) = try await (ipv4, ipv6)
         let addresses = Array(Set(v4.addresses + v6.addresses)).sorted()
         let warnings = v4.warnings + v6.warnings
-        guard !addresses.isEmpty else { throw QueryFailure(warnings.isEmpty ? "没有 IPv4 或 IPv6 记录" : warnings.joined(separator: "；")) }
+        guard !addresses.isEmpty else { throw QueryFailure(warnings.isEmpty ? NSLocalizedString("没有 IPv4 或 IPv6 记录", comment: "") : warnings.joined(separator: "；")) }
         return DNSAddressSnapshot(addresses: addresses, warnings: warnings)
     }
 }
@@ -163,15 +163,15 @@ private final class DNSFamilyOperation: @unchecked Sendable {
             operation.receive(flags: flags, error: error, address: address)
         }, Unmanaged.passUnretained(self).toOpaque())
         guard error == kDNSServiceErr_NoError, let reference else {
-            complete(.success(DNSAddressSnapshot(addresses: [], warnings: ["\(familyName) 查询失败（\(error)）"]))); return
+            complete(.success(DNSAddressSnapshot(addresses: [], warnings: [String(format: NSLocalizedString("%1$@ 查询失败（%2$@）", comment: ""), "\(familyName)", "\(error)")]))); return
         }
         let dispatchError = DNSServiceSetDispatchQueue(reference, queue)
         guard dispatchError == kDNSServiceErr_NoError else {
-            complete(.success(DNSAddressSnapshot(addresses: [], warnings: ["\(familyName) 查询启动失败（\(dispatchError)）"]))); return
+            complete(.success(DNSAddressSnapshot(addresses: [], warnings: [String(format: NSLocalizedString("%1$@ 查询启动失败（%2$@）", comment: ""), "\(familyName)", "\(dispatchError)")]))); return
         }
         let deadline = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            self.complete(.success(DNSAddressSnapshot(addresses: self.addresses.sorted(), warnings: ["\(self.familyName) 查询超时，结果可能不完整"])))
+            self.complete(.success(DNSAddressSnapshot(addresses: self.addresses.sorted(), warnings: [String(format: NSLocalizedString("%1$@ 查询超时，结果可能不完整", comment: ""), "\(self.familyName)")])))
         }
         timer = deadline
         queue.asyncAfter(deadline: .now() + timeout, execute: deadline)
@@ -182,7 +182,7 @@ private final class DNSFamilyOperation: @unchecked Sendable {
             complete(.success(DNSAddressSnapshot(addresses: addresses.sorted()))); return
         }
         guard error == kDNSServiceErr_NoError else {
-            let detail = error == kDNSServiceErr_Timeout ? "查询超时，结果可能不完整" : "查询失败（\(error)）"
+            let detail = error == kDNSServiceErr_Timeout ? NSLocalizedString("查询超时，结果可能不完整", comment: "") : String(format: NSLocalizedString("查询失败（%1$@）", comment: ""), "\(error)")
             complete(.success(DNSAddressSnapshot(addresses: addresses.sorted(), warnings: ["\(familyName) \(detail)"]))); return
         }
         if let address {
@@ -212,10 +212,10 @@ private final class DNSFamilyOperation: @unchecked Sendable {
 public struct SystemRouteLookup: IPRouteLookingUp {
     public init() {}
     public func interface(for ip: String) async throws -> String {
-        guard let address = IPAddress(ip) else { throw QueryFailure("无效 IP 地址") }
+        guard let address = IPAddress(ip) else { throw QueryFailure(NSLocalizedString("无效 IP 地址", comment: "")) }
         let arguments = ["-n", "get"] + (address.family == "IPv6" ? ["-inet6"] : []) + [address.value]
         let output = try await RouteProcessOperation(arguments: arguments).run()
-        guard let value = Self.parseInterface(output) else { throw QueryFailure("系统未返回路由接口") }
+        guard let value = Self.parseInterface(output) else { throw QueryFailure(NSLocalizedString("系统未返回路由接口", comment: "")) }
         return value
     }
     public static func parseInterface(_ output: String) -> String? {
@@ -261,7 +261,7 @@ private final class RouteProcessOperation: @unchecked Sendable {
         do { try process.run() }
         catch { finish(.failure(error)); return }
         queue.asyncAfter(deadline: .now() + 3) { [weak self] in
-            self?.stop(QueryFailure("系统路由查询超时"))
+            self?.stop(QueryFailure(NSLocalizedString("系统路由查询超时", comment: "")))
         }
     }
     private func stop(_ error: Error) {
@@ -281,7 +281,7 @@ private final class RouteProcessOperation: @unchecked Sendable {
         let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         let errorText = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         if process.terminationStatus == 0 { finish(.success(text)) }
-        else { finish(.failure(QueryFailure(errorText.isEmpty ? "系统路由查询失败" : errorText))) }
+        else { finish(.failure(QueryFailure(errorText.isEmpty ? NSLocalizedString("系统路由查询失败", comment: "") : errorText))) }
     }
     private func finish(_ result: Result<String, Error>) {
         guard let continuation else { return }

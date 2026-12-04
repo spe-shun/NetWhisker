@@ -34,15 +34,15 @@ struct DNSSettingsPage: View {
     private var adapterSection: some View {
         Section {
             if !eligibleServices.isEmpty {
-                LabeledContent("目标网卡") {
+                LabeledContent(NSLocalizedString("目标网卡", comment: "")) {
                     if otherAdapters.isEmpty, let targetAdapter {
                         Text(adapterLabel(targetAdapter))
                             .foregroundStyle(.secondary)
                             .frame(minHeight: rowHeight)
                     } else {
-                        nativeSelector(title: targetAdapter.map(adapterLabel) ?? "选择网卡",
-                                       accessibilityLabel: "目标网卡", items: adapterItems, id: "dns-adapter-target")
-                            .help(targetAdapter.map(adapterLabel) ?? "选择要配置的网卡")
+                        nativeSelector(title: targetAdapter.map(adapterLabel) ?? NSLocalizedString("选择网卡", comment: ""),
+                                       accessibilityLabel: NSLocalizedString("目标网卡", comment: ""), items: adapterItems, id: "dns-adapter-target")
+                            .help(targetAdapter.map(adapterLabel) ?? NSLocalizedString("选择要配置的网卡", comment: ""))
                             .disabled(model.isWriting)
                     }
                 }
@@ -50,12 +50,12 @@ struct DNSSettingsPage: View {
             configurationStatus
             editor
         } header: {
-            Text(specifiedAdapterID == nil ? "当前网卡" : "指定网卡")
+            Text(specifiedAdapterID == nil ? NSLocalizedString("当前网卡", comment: "") : NSLocalizedString("指定网卡", comment: ""))
         } footer: {
             if let targetAdapter {
                 HStack {
                     Spacer()
-                    Button("应用") { applyAdapter(expectedServiceID: targetAdapter.id) }
+                    Button(NSLocalizedString("应用", comment: "")) { applyAdapter(expectedServiceID: targetAdapter.id) }
                         .disabled(!canApply(adapterDraft.action, to: targetAdapter))
                         .accessibilityIdentifier("dns-adapter-apply")
                 }
@@ -69,7 +69,7 @@ struct DNSSettingsPage: View {
         if model.isWriting || model.writeMessage != nil || model.configurationError != nil {
             Section {
                 if model.isWriting {
-                    ProgressView("正在保存并核对配置…")
+                    ProgressView(NSLocalizedString("正在保存并核对配置…", comment: ""))
                         .controlSize(.small)
                         .accessibilityIdentifier("dns-settings-saving")
                 }
@@ -79,7 +79,7 @@ struct DNSSettingsPage: View {
                             .textSelection(.enabled)
                             .accessibilityIdentifier("dns-settings-result")
                         Spacer()
-                        Button("关闭提示", systemImage: "xmark") { model.clearWriteMessage() }
+                        Button(NSLocalizedString("关闭提示", comment: ""), systemImage: "xmark") { model.clearWriteMessage() }
                             .labelStyle(.iconOnly)
                             .buttonStyle(.plain)
                     }
@@ -99,7 +99,7 @@ struct DNSSettingsPage: View {
     }
 
     private var adapterItems: [NativeMenuItem] {
-        [.action(title: "当前网卡", subtitle: currentAdapter.map(adapterLabel), isSelected: specifiedAdapterID == nil) {
+        [.action(title: NSLocalizedString("当前网卡", comment: ""), subtitle: currentAdapter.map(adapterLabel), isSelected: specifiedAdapterID == nil) {
             specifiedAdapterID = nil
         }] + otherAdapters.map { service in
             .action(title: service.name, subtitle: service.interfaceName, isSelected: service.id == specifiedAdapterID) {
@@ -114,7 +114,7 @@ struct DNSSettingsPage: View {
     }
 
     private var configurationStatus: some View {
-        LabeledContent("当前配置") {
+        LabeledContent(NSLocalizedString("当前配置", comment: "")) {
             Text(configurationSummary)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.trailing)
@@ -126,7 +126,7 @@ struct DNSSettingsPage: View {
 
     private var configurationSummary: String {
         guard let servers = targetAdapter?.manualServers else {
-            return model.isLoadingConfiguration ? "正在读取…" : "未识别到可配置的网卡"
+            return model.isLoadingConfiguration ? NSLocalizedString("正在读取…", comment: "") : NSLocalizedString("未识别到可配置的网卡", comment: "")
         }
         return DNSWriteAction.allCases.first { $0.manualServers == servers }?.presetTitle
             ?? servers.joined(separator: "、")
@@ -141,21 +141,21 @@ struct DNSSettingsPage: View {
         let items = dnsPresetItems(selectedAction: visibleChoice?.preset, isEnabled: target != nil) { action in
             guard targetAdapter?.id == target?.id else { return }
             adapterDraft.selection = .preset(action)
-        } + [.separator, .action(title: "自定义", subtitle: "手动输入 IPv4 或 IPv6 地址",
+        } + [.separator, .action(title: NSLocalizedString("自定义", comment: ""), subtitle: NSLocalizedString("手动输入 IPv4 或 IPv6 地址", comment: ""),
                                  isEnabled: target != nil, isSelected: visibleChoice == .custom) {
             guard targetAdapter?.id == target?.id else { return }
             if adapterDraft.customText.isEmpty { adapterDraft.customText = saved?.joined(separator: ", ") ?? "" }
             adapterDraft.selection = .custom
         }]
 
-        LabeledContent("DNS 预设") {
-            nativeSelector(title: adapterDraft.selection?.title ?? "选择预设",
-                           accessibilityLabel: "网卡 DNS 预设", items: items, id: "dns-adapter-preset")
+        LabeledContent(NSLocalizedString("DNS 预设", comment: "")) {
+            nativeSelector(title: adapterDraft.selection?.title ?? NSLocalizedString("选择预设", comment: ""),
+                           accessibilityLabel: NSLocalizedString("网卡 DNS 预设", comment: ""), items: items, id: "dns-adapter-preset")
                 .disabled(target == nil || model.isWriting)
         }
         if adapterDraft.selection == .custom {
-            LabeledContent("DNS 地址") {
-                TextField("IPv4 或 IPv6，用逗号分隔", text: $adapterDraft.customText, axis: .vertical)
+            LabeledContent(NSLocalizedString("DNS 地址", comment: "")) {
+                TextField(NSLocalizedString("IPv4 或 IPv6，用逗号分隔", comment: ""), text: $adapterDraft.customText, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .fontDesign(.monospaced)
                     .lineLimit(1...3)
@@ -165,7 +165,7 @@ struct DNSSettingsPage: View {
                     .accessibilityIdentifier("dns-adapter-addresses")
             }
             if adapterDraft.hasInvalidCustomAddresses {
-                Label("请输入有效的 IPv4 或 IPv6 地址。", systemImage: "exclamationmark.circle")
+                Label(NSLocalizedString("请输入有效的 IPv4 或 IPv6 地址。", comment: ""), systemImage: "exclamationmark.circle")
                     .foregroundStyle(.red)
                     .font(.callout)
             }
@@ -202,7 +202,7 @@ private struct DNSSettingsDraft: Equatable {
     enum Selection: Equatable {
         case preset(DNSWriteAction), custom
 
-        var title: String { preset?.presetTitle ?? "自定义" }
+        var title: String { preset?.presetTitle ?? NSLocalizedString("自定义", comment: "") }
         var preset: DNSWriteAction? {
             guard case let .preset(action) = self else { return nil }
             return action

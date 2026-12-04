@@ -17,11 +17,11 @@ enum MenuBarIcon {
 
     static func label(for status: NetworkMenuStatus) -> String {
         switch status {
-        case .active: "系统网络路径可用"
-        case .pending: "网络路径状态待确认"
-        case .failed: "有网址最近检测失败"
-        case .offline: "系统无可用网络路径"
-        case .paused: "网络监测已暂停"
+        case .active: NSLocalizedString("系统网络路径可用", comment: "")
+        case .pending: NSLocalizedString("网络路径状态待确认", comment: "")
+        case .failed: NSLocalizedString("有网址最近检测失败", comment: "")
+        case .offline: NSLocalizedString("系统无可用网络路径", comment: "")
+        case .paused: NSLocalizedString("网络监测已暂停", comment: "")
         }
     }
 }
@@ -46,7 +46,7 @@ struct MenuBarDisplay {
             let upload = MenuBarRate(traffic?.uploadBytesPerSecond)
             let download = MenuBarRate(traffic?.downloadBytesPerSecond)
             content = .speed(upload: upload.compact, download: download.compact)
-            help += "\n上传：" + upload.detail + "\n下载：" + download.detail
+            help += NSLocalizedString("\n上传：", comment: "") + upload.detail + NSLocalizedString("\n下载：", comment: "") + download.detail
         } else {
             content = .status(status)
         }
@@ -119,15 +119,15 @@ struct MenuBarRate {
     init(_ bytes: Double?) {
         guard let bytes, bytes.isFinite, bytes >= 0 else {
             compact = "—"
-            detail = "等待采样"
+            detail = NSLocalizedString("等待采样", comment: "")
             return
         }
         if bytes > 0 && bytes < 1 {
             compact = "<1B"
-            detail = "不足 1 字节/秒"
+            detail = NSLocalizedString("不足 1 字节/秒", comment: "")
             return
         }
-        detail = bytes.formatted(.number.precision(.fractionLength(0))) + " 字节/秒"
+        detail = bytes.formatted(.number.precision(.fractionLength(0))) + NSLocalizedString(" 字节/秒", comment: "")
         var scaled = bytes
         var index = 0
         while scaled >= 999.5 && index < Self.units.count - 1 {

@@ -5,12 +5,12 @@ public enum QueryPhase: Equatable, Sendable, Codable {
     case idle, queued, running, succeeded, failed(String), cancelled
     public var label: String {
         switch self {
-        case .idle: "未查询"
-        case .queued: "等待中"
-        case .running: "查询中"
-        case .succeeded: "已完成"
+        case .idle: NSLocalizedString("未查询", comment: "")
+        case .queued: NSLocalizedString("等待中", comment: "")
+        case .running: NSLocalizedString("查询中", comment: "")
+        case .succeeded: NSLocalizedString("已完成", comment: "")
         case .failed(let message): message
-        case .cancelled: "已取消"
+        case .cancelled: NSLocalizedString("已取消", comment: "")
         }
     }
     public var isBusy: Bool { self == .queued || self == .running }
@@ -243,7 +243,7 @@ public struct DomainRow: Identifiable, Sendable {
         let serviceID = expectedServiceID ?? selectedServiceID
         guard serviceID == selectedServiceID, configurationError == nil,
               configuration?.configurableServices.contains(where: { $0.id == serviceID }) == true else {
-            writeMessage = "网络服务已变化，请重新打开 DNS 设置。"
+            writeMessage = NSLocalizedString("网络服务已变化，请重新打开 DNS 设置。", comment: "")
             return
         }
         await applyDNS {
@@ -257,7 +257,7 @@ public struct DomainRow: Identifiable, Sendable {
             writeMessage = DNSConfigurationError.primaryChanged.localizedDescription
             return
         }
-        await applyDNS(missingReadbackMessage: "无法确认当前主网络的 DNS 配置。请刷新配置。") {
+        await applyDNS(missingReadbackMessage: NSLocalizedString("无法确认当前主网络的 DNS 配置。请刷新配置。", comment: "")) {
             await configurationProvider.writePrimary(serviceID: expectedServiceID, action: action)
         }
     }
@@ -265,10 +265,10 @@ public struct DomainRow: Identifiable, Sendable {
     public func writeCurrentAdapterDNS(_ action: DNSWriteAction, expectedServiceID: String) async {
         guard dnsEnabled, !isWriting else { return }
         guard configurationError == nil, configuration?.currentAdapterService?.id == expectedServiceID else {
-            writeMessage = "当前网卡已变化，请重新选择 DNS 预设。"
+            writeMessage = NSLocalizedString("当前网卡已变化，请重新选择 DNS 预设。", comment: "")
             return
         }
-        await applyDNS(missingReadbackMessage: "无法确认当前网卡的 DNS 配置。请刷新配置。") {
+        await applyDNS(missingReadbackMessage: NSLocalizedString("无法确认当前网卡的 DNS 配置。请刷新配置。", comment: "")) {
             await configurationProvider.writeCurrentAdapter(serviceID: expectedServiceID, action: action)
         }
     }
@@ -287,7 +287,7 @@ public struct DomainRow: Identifiable, Sendable {
             persistQueriesIfPresent()
             if result.snapshot == nil {
                 configuration = nil
-                configurationError = missingReadbackMessage ?? "DNS 可能已改变，但回读失败。请刷新配置。"
+                configurationError = missingReadbackMessage ?? NSLocalizedString("DNS 可能已改变，但回读失败。请刷新配置。", comment: "")
             }
         }
         writeMessage = result.message

@@ -23,10 +23,10 @@ struct EnvironmentRoutesView: View {
         let rows = filtered
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                TextField("筛选目的地、网关或接口", text: $filter)
-                    .accessibilityLabel("筛选路由").accessibilityIdentifier("environment-route-filter")
-                Picker("地址类型", selection: $family) {
-                    Text("全部").tag("")
+                TextField(NSLocalizedString("筛选目的地、网关或接口", comment: ""), text: $filter)
+                    .accessibilityLabel(NSLocalizedString("筛选路由", comment: "")).accessibilityIdentifier("environment-route-filter")
+                Picker(NSLocalizedString("地址类型", comment: ""), selection: $family) {
+                    Text(NSLocalizedString("全部", comment: "")).tag("")
                     Text("IPv4").tag("IPv4")
                     Text("IPv6").tag("IPv6")
                 }
@@ -42,10 +42,10 @@ struct EnvironmentRoutesView: View {
                 if isLoading && rows.isEmpty {
                     ProgressView().controlSize(.small)
                 } else if rows.isEmpty && readError == nil {
-                    Text(routes.isEmpty ? "暂无路由" : "没有匹配的路由").foregroundStyle(.secondary)
+                    Text(routes.isEmpty ? NSLocalizedString("暂无路由", comment: "") : NSLocalizedString("没有匹配的路由", comment: "")).foregroundStyle(.secondary)
                 }
             }
-            Text("\(rows.count) 条路由").font(.caption).foregroundStyle(.secondary)
+            Text(String(format: NSLocalizedString("%1$@ 条路由", comment: ""), "\(rows.count)")).font(.caption).foregroundStyle(.secondary)
         }
         .padding(16)
         .task(id: updatedAt) {

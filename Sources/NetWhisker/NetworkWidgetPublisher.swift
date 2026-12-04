@@ -9,6 +9,17 @@ final class NetworkWidgetPublisher {
     private var lastWrite: ContinuousClock.Instant?
     private let interval: Duration = .seconds(5 * 60)
 
+    func syncLanguage() {
+        let domain = NetworkWidgetSnapshot.domain as CFString
+        let key = NetworkWidgetSnapshot.languageKey as CFString
+        let language = Bundle.main.preferredLocalizations.first ?? "en"
+        guard CFPreferencesCopyAppValue(key, domain) as? String != language else { return }
+        CFPreferencesSetAppValue(key, language as CFString, domain)
+        if CFPreferencesAppSynchronize(domain) {
+            WidgetCenter.shared.reloadTimelines(ofKind: NetworkWidgetSnapshot.kind)
+        }
+    }
+
     func publish(_ snapshot: NetworkWidgetSnapshot, isSamplingTraffic: Bool, qualityConfiguration: Int?) {
         // Let a settings change, a new network, or a first/missing sample through immediately.
         // Periodic samples drive subsequent writes; the publisher never starts a timer.

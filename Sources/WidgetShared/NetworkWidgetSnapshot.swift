@@ -4,6 +4,7 @@ import Foundation
 struct NetworkWidgetSnapshot: Codable, Equatable, Sendable {
     static let kind = "NetworkOverview"
     static let domain = "com.speshun.netwhisker.widget-snapshot"
+    static let languageKey = "displayLanguage"
     static let key = "snapshot.v1"
 
     let environmentEnabled: Bool

@@ -1,0 +1,16 @@
+"1 小时成功率" = "Hourly success rate";
+"%1$@ 个网址 ·" = "%1$@ websites ·";
+"%1$@/%2$@ 次" = "%1$@/%2$@";
+"上传" = "Upload";
+"下载" = "Download";
+"历史快照" = "Previous snapshot";
+"巡网猫" = "NetWhisker";
+"巡网猫 · 网络监控" = "NetWhisker · Network Monitor";
+"快照" = "Snapshot";
+"打开应用以查看网络" = "Open the app to view the network";
+"探测样本已过期" = "Check sample expired";
+"查看最近的网络、上下行流量和探测成功率。" = "View your connection, upload and download rates, and recent check success rate.";
+"监控模块已关闭" = "Monitoring is off";
+"等待探测样本" = "Waiting for check samples";
+"等待网速采样" = "Waiting for traffic samples";
+"网速样本已过期" = "Traffic sample expired";

@@ -6,7 +6,7 @@ import NetWhiskerCore
 @MainActor enum NetWhiskerApp {
     static func main() {
         if CommandLine.arguments.contains("--import-location-credentials") {
-            FileHandle.standardError.write(Data("请在 NetWhisker 的「设置 → IP 归属地」中填写密钥。\n".utf8))
+            FileHandle.standardError.write(Data(NSLocalizedString("请在 NetWhisker 的「设置 → IP 归属地」中填写密钥。\n", comment: "").utf8))
             exit(1)
         }
         LegacyInstallationMigration.prepare()
@@ -38,6 +38,7 @@ import NetWhiskerCore
     private var trackingMenus = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        widgetPublisher.syncLanguage()
         installMainMenu()
         let length = dashboard.trafficMode == .always ? MenuBarDisplay.speedWidth : NSStatusItem.squareLength
         let item = NSStatusBar.system.statusItem(withLength: length)
@@ -70,13 +71,13 @@ import NetWhiskerCore
             }
             let launcher = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 220, height: 90),
                                     styleMask: [.titled, .closable], backing: .buffered, defer: false)
-            launcher.title = "菜单栏检查"
+            launcher.title = NSLocalizedString("菜单栏检查", comment: "")
             launcher.isReleasedWhenClosed = false
             launcher.contentViewController = NSHostingController(rootView:
                 HStack(spacing: 10) {
                     Image(nsImage: item.button?.image ?? MenuBarIcon.image(for: .pending))
-                        .accessibilityLabel("NetWhisker 菜单栏图标")
-                    Button("打开菜单栏面板") { self.togglePanel(nil) }
+                        .accessibilityLabel(NSLocalizedString("NetWhisker 菜单栏图标", comment: ""))
+                    Button(NSLocalizedString("打开菜单栏面板", comment: "")) { self.togglePanel(nil) }
                 }.padding(24))
             launcher.center()
             inspectionController = NSWindowController(window: launcher)
@@ -180,7 +181,7 @@ import NetWhiskerCore
                 let status = dashboard.menuStatus
                 let description: String
                 if status == .failed {
-                    description = "\(dashboard.qualityTargets.count) 个网址中有 \(dashboard.qualityTargets.count(where: \.failedOnCurrentPath)) 个最近检测失败"
+                    description = String(format: NSLocalizedString("%1$@ 个网址中有 %2$@ 个最近检测失败", comment: ""), "\(dashboard.qualityTargets.count)", "\(dashboard.qualityTargets.count(where: \.failedOnCurrentPath))")
                 } else {
                     description = MenuBarIcon.label(for: status)
                 }
@@ -196,29 +197,29 @@ import NetWhiskerCore
         let menu = NSMenu()
         let appItem = NSMenuItem()
         let appMenu = NSMenu(title: "NetWhisker")
-        let settingsItem = appMenu.addItem(withTitle: "设置…", action: #selector(openSettings(_:)), keyEquivalent: ",")
+        let settingsItem = appMenu.addItem(withTitle: NSLocalizedString("设置…", comment: ""), action: #selector(openSettings(_:)), keyEquivalent: ",")
         settingsItem.target = self
-        let mainItem = appMenu.addItem(withTitle: "打开网络管理", action: #selector(showManagement), keyEquivalent: "0")
+        let mainItem = appMenu.addItem(withTitle: NSLocalizedString("打开网络管理", comment: ""), action: #selector(showManagement), keyEquivalent: "0")
         mainItem.target = self
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "退出 NetWhisker", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: NSLocalizedString("退出 NetWhisker", comment: ""), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         menu.addItem(appItem)
         let editItem = NSMenuItem()
-        let edit = NSMenu(title: "编辑")
-        edit.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
-        let redo = edit.addItem(withTitle: "重做", action: Selector(("redo:")), keyEquivalent: "z")
+        let edit = NSMenu(title: NSLocalizedString("编辑", comment: ""))
+        edit.addItem(withTitle: NSLocalizedString("撤销", comment: ""), action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: NSLocalizedString("重做", comment: ""), action: Selector(("redo:")), keyEquivalent: "z")
         redo.keyEquivalentModifierMask = [.command, .shift]
         edit.addItem(.separator())
-        edit.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(withTitle: NSLocalizedString("剪切", comment: ""), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: NSLocalizedString("拷贝", comment: ""), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: NSLocalizedString("粘贴", comment: ""), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: NSLocalizedString("全选", comment: ""), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editItem.submenu = edit
         menu.addItem(editItem)
-        let windowMenu = NSMenu(title: "窗口")
-        windowMenu.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        windowMenu.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        let windowMenu = NSMenu(title: NSLocalizedString("窗口", comment: ""))
+        windowMenu.addItem(withTitle: NSLocalizedString("关闭", comment: ""), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowMenu.addItem(withTitle: NSLocalizedString("最小化", comment: ""), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         let windowItem = NSMenuItem()
         windowItem.submenu = windowMenu
         menu.addItem(windowItem)

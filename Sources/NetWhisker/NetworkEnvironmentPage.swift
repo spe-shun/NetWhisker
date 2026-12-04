@@ -14,7 +14,7 @@ struct NetworkEnvironmentPage: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("网络信息分类", selection: $category) {
+            Picker(NSLocalizedString("网络信息分类", comment: ""), selection: $category) {
                 ForEach(EnvironmentCategory.allCases, id: \.self) { category in
                     Text(category.title).tag(category)
                 }
@@ -37,10 +37,10 @@ struct NetworkEnvironmentPage: View {
                         if let details {
                             groupList(details)
                         } else if isLoading {
-                            ProgressView("正在读取网络环境")
+                            ProgressView(NSLocalizedString("正在读取网络环境", comment: ""))
                                 .controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, 24)
                         } else {
-                            emptyState("暂无网络快照", icon: "network.slash")
+                            emptyState(NSLocalizedString("暂无网络快照", comment: ""), icon: "network.slash")
                         }
                     }
                     .padding(22)
@@ -57,7 +57,7 @@ struct NetworkEnvironmentPage: View {
             HStack(spacing: 12) {
                 NetworkEmblem(symbol: currentInterface?.symbol ?? "network")
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("默认连接").font(.caption).foregroundStyle(.secondary)
+                    Text(NSLocalizedString("默认连接", comment: "")).font(.caption).foregroundStyle(.secondary)
                     Text(connectionTitle)
                         .font(.system(size: 23, weight: .semibold, design: .rounded))
                         .textSelection(.enabled)
@@ -73,7 +73,7 @@ struct NetworkEnvironmentPage: View {
                         }
                     }
                     .buttonStyle(.glass)
-                    .accessibilityLabel("查看 \(currentInterface.id) 接口")
+                    .accessibilityLabel(String(format: NSLocalizedString("查看 %1$@ 接口", comment: ""), "\(currentInterface.id)"))
                 } else if let name = environment?.interfaceName, name != connectionTitle {
                     Text(verbatim: name).font(.callout.monospaced()).textSelection(.enabled)
                 }
@@ -82,10 +82,10 @@ struct NetworkEnvironmentPage: View {
                 Divider()
                 HStack(alignment: .top, spacing: 20) {
                     if !environment.addresses.isEmpty {
-                        EnvironmentAddresses(title: "本机地址", values: environment.addresses)
+                        EnvironmentAddresses(title: NSLocalizedString("本机地址", comment: ""), values: environment.addresses)
                     }
                     if !environment.dnsServers.isEmpty {
-                        EnvironmentAddresses(title: "DNS 服务器", values: environment.dnsServers)
+                        EnvironmentAddresses(title: NSLocalizedString("DNS 服务器", comment: ""), values: environment.dnsServers)
                     }
                 }
             }
@@ -106,8 +106,8 @@ struct NetworkEnvironmentPage: View {
 
     private var connectionTitle: String {
         if let title = environment?.serviceName ?? environment?.interfaceName { return title }
-        if environment != nil && details?.configurationError == nil { return "无默认连接" }
-        return isLoading ? "读取中…" : "未获取默认连接"
+        if environment != nil && details?.configurationError == nil { return NSLocalizedString("无默认连接", comment: "") }
+        return isLoading ? NSLocalizedString("读取中…", comment: "") : NSLocalizedString("未获取默认连接", comment: "")
     }
 
     @ViewBuilder private func groupList(_ details: NetworkEnvironmentDetails) -> some View {
@@ -124,11 +124,11 @@ struct NetworkEnvironmentPage: View {
         if canFilter {
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("筛选" + category.title, text: $filter)
+                TextField(String(format: NSLocalizedString("筛选%1$@", comment: ""), category.title), text: $filter)
                     .textFieldStyle(.plain).accessibilityIdentifier("environment-filter")
                 if !filter.isEmpty {
                     Button { filter = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("清空筛选")
+                        .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(NSLocalizedString("清空筛选", comment: ""))
                 }
             }
             .padding(.horizontal, 10).padding(.vertical, 7)
@@ -145,15 +145,15 @@ struct NetworkEnvironmentPage: View {
             }
             .background { MonitorSurface() }
         } else if !query.isEmpty {
-            emptyState("没有匹配的" + category.title, icon: "magnifyingglass")
+            emptyState(String(format: NSLocalizedString("没有匹配的%1$@", comment: ""), category.title), icon: "magnifyingglass")
         } else if readError == nil {
             emptyState(category.emptyTitle, icon: category.symbol)
         }
         HStack(spacing: 5) {
             Image(systemName: "clock")
-            Text("更新时间")
+            Text(NSLocalizedString("更新时间", comment: ""))
             Text(details.updatedAt, style: .time).monospacedDigit()
-            if isLoading { ProgressView().controlSize(.mini).accessibilityLabel("正在刷新") }
+            if isLoading { ProgressView().controlSize(.mini).accessibilityLabel(NSLocalizedString("正在刷新", comment: "")) }
         }
         .font(.caption).foregroundStyle(.secondary)
         .accessibilityElement(children: .combine)
@@ -195,23 +195,23 @@ private enum EnvironmentCategory: CaseIterable {
 
     var title: String {
         switch self {
-        case .overview: "概览"
-        case .interfaces: "接口"
-        case .routes: "路由"
+        case .overview: NSLocalizedString("概览", comment: "")
+        case .interfaces: NSLocalizedString("接口", comment: "")
+        case .routes: NSLocalizedString("路由", comment: "")
         case .dns: "DNS"
-        case .proxies: "代理"
-        case .services: "服务"
+        case .proxies: NSLocalizedString("代理", comment: "")
+        case .services: NSLocalizedString("服务", comment: "")
         }
     }
 
     var emptyTitle: String {
         switch self {
-        case .overview: "暂无系统配置"
-        case .interfaces: "未读取到网络接口"
-        case .routes: "未读取到路由"
-        case .dns: "未读取到解析器"
-        case .proxies: "未读取到代理配置"
-        case .services: "未读取到网络服务"
+        case .overview: NSLocalizedString("暂无系统配置", comment: "")
+        case .interfaces: NSLocalizedString("未读取到网络接口", comment: "")
+        case .routes: NSLocalizedString("未读取到路由", comment: "")
+        case .dns: NSLocalizedString("未读取到解析器", comment: "")
+        case .proxies: NSLocalizedString("未读取到代理配置", comment: "")
+        case .services: NSLocalizedString("未读取到网络服务", comment: "")
         }
     }
 
@@ -238,11 +238,11 @@ private struct EnvironmentAddresses: View {
             Text(verbatim: (expanded ? values : Array(values.prefix(1))).joined(separator: "\n"))
                 .font(.callout.monospaced()).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             if values.count > 1 {
-                Button(expanded ? "收起" : "另有 \(values.count - 1) 个地址") {
+                Button(expanded ? NSLocalizedString("收起", comment: "") : String(format: NSLocalizedString("另有 %1$@ 个地址", comment: ""), "\(values.count - 1)")) {
                     expanded.toggle()
                 }
                 .font(.caption).buttonStyle(.link)
-                .accessibilityLabel((expanded ? "收起" : "展开") + title)
+                .accessibilityLabel(String(format: expanded ? NSLocalizedString("收起%1$@", comment: "") : NSLocalizedString("展开%1$@", comment: ""), title))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -270,12 +270,12 @@ private struct EnvironmentDisclosure: View {
                 } else {
                     Button { expanded.toggle() } label: { header }
                         .buttonStyle(.plain)
-                        .accessibilityValue(expanded ? "已展开" : "已折叠")
+                        .accessibilityValue(expanded ? NSLocalizedString("已展开", comment: "") : NSLocalizedString("已折叠", comment: ""))
                 }
             }
             .accessibilityIdentifier("environment-group-" + group.id)
             .contextMenu {
-                Button("拷贝详情", systemImage: "doc.on.doc") {
+                Button(NSLocalizedString("拷贝详情", comment: ""), systemImage: "doc.on.doc") {
                     let fields = group.fields.map { "\($0.label)　\($0.value)" }
                     let lines = [group.title, group.summary].compactMap { $0 } + fields
                     NSPasteboard.general.clearContents()
@@ -285,7 +285,7 @@ private struct EnvironmentDisclosure: View {
 
             if expanded && !group.fields.isEmpty {
                 let missingIdentityField = group.fields.last { field in
-                    (field.label == "SSID" || field.label == "BSSID") && field.value == "未提供"
+                    (field.label == "SSID" || field.label == "BSSID") && field.value == NSLocalizedString("未提供", comment: "")
                 }
                 Grid(alignment: .topLeading, horizontalSpacing: 18, verticalSpacing: 8) {
                     ForEach(Array(group.fields.enumerated()), id: \.offset) { _, field in

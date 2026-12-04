@@ -19,7 +19,7 @@ public enum LegacyInstallationMigration {
         do {
             try migrate(from: oldBundleID, to: newBundleID, support: support, caches: caches)
         } catch {
-            Logger(subsystem: newBundleID, category: "migration").error("旧版数据尚未全部迁移，将在下次启动时重试。")
+            Logger(subsystem: newBundleID, category: "migration").error("Legacy migration is incomplete and will retry on next launch.")
         }
     }
 

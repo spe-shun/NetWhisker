@@ -66,18 +66,18 @@ struct WiFiIdentityAccessControl: View {
         Group {
             switch access.state {
             case .unrequested:
-                Button("允许定位以显示 Wi-Fi 标识…") { access.request(refresh: refresh) }
+                Button(NSLocalizedString("允许定位以显示 Wi-Fi 标识…", comment: "")) { access.request(refresh: refresh) }
                     .buttonStyle(.link)
-                    .help("macOS 需要定位权限才能显示当前 Wi-Fi 的 SSID 和 BSSID。")
+                    .help(NSLocalizedString("macOS 需要定位权限才能显示当前 Wi-Fi 的 SSID 和 BSSID。", comment: ""))
             case .waiting:
-                Text("等待定位授权…").foregroundStyle(.secondary)
+                Text(NSLocalizedString("等待定位授权…", comment: "")).foregroundStyle(.secondary)
             case .denied:
-                Link("打开定位服务设置…", destination: URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices")!)
-                    .help("定位访问已关闭。可在「系统设置 › 隐私与安全性 › 定位服务」中检查。")
+                Link(NSLocalizedString("打开定位服务设置…", comment: ""), destination: URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices")!)
+                    .help(NSLocalizedString("定位访问已关闭。可在「系统设置 › 隐私与安全性 › 定位服务」中检查。", comment: ""))
             case .restricted:
-                Text("系统限制了定位访问").foregroundStyle(.secondary)
+                Text(NSLocalizedString("系统限制了定位访问", comment: "")).foregroundStyle(.secondary)
             case .unavailable:
-                Text("定位授权状态未知").foregroundStyle(.secondary)
+                Text(NSLocalizedString("定位授权状态未知", comment: "")).foregroundStyle(.secondary)
             case .allowed:
                 EmptyView()
             }

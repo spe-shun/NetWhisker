@@ -36,21 +36,32 @@ import NetWhiskerCore
 struct SettingsView: View {
     let settings: LoginItemSettings
     let credentials: LocationCredentialSettings
+    @State private var language = AppLanguage.selected()
 
     var body: some View {
         Form {
+            Section {
+                Picker(NSLocalizedString("语言", comment: ""), selection: $language) {
+                    ForEach(AppLanguage.allCases, id: \.self) { option in
+                        Text(verbatim: option.title).tag(option)
+                    }
+                }
+                .onChange(of: language) { language.save() }
+            } footer: {
+                Text(NSLocalizedString("语言设置在重新打开应用后生效。", comment: ""))
+            }
             Section {
                 ForEach(LocationAccountProvider.allCases, id: \.self) { provider in
                     LocationCredentialRow(provider: provider, settings: credentials)
                 }
             } header: {
-                Text("IP 归属地")
+                Text(NSLocalizedString("IP 归属地", comment: ""))
             } footer: {
                 if credentials.status[.proxycheck] == .missing && credentials.status[.ipinfo] == .missing {
-                    Text("当前使用 DB-IP Free，无需密钥。")
+                    Text(NSLocalizedString("当前使用 DB-IP Free，无需密钥。", comment: ""))
                 }
             }
-            Section("启动") {
+            Section(NSLocalizedString("启动", comment: "")) {
                 LoginItemControls(settings: settings)
             }
         }
@@ -103,30 +114,30 @@ private struct LocationCredentialRow: View {
                     .accessibilityIdentifier(identifier + "-status")
             }
             HStack(spacing: 6) {
-                SecureField(saved ? "输入新的 \(keyLabel)" : "输入 \(keyLabel)", text: $draft)
+                SecureField(saved ? String(format: NSLocalizedString("输入新的 %1$@", comment: ""), "\(keyLabel)") : String(format: NSLocalizedString("输入 %1$@", comment: ""), "\(keyLabel)"), text: $draft)
                     .textFieldStyle(.roundedBorder)
-                    .help("密钥以明文保存在当前 Mac 用户的专用配置文件中。")
+                    .help(NSLocalizedString("密钥以明文保存在当前 Mac 用户的专用配置文件中。", comment: ""))
                     .accessibilityLabel(provider.displayName + " " + keyLabel)
                     .accessibilityIdentifier(identifier + "-field")
                     .onSubmit(save)
-                Button(saved ? "替换" : "保存", action: save)
+                Button(saved ? NSLocalizedString("替换", comment: "") : NSLocalizedString("保存", comment: ""), action: save)
                     .disabled(!canSave)
                     .accessibilityIdentifier(identifier + "-save")
             }
             HStack(spacing: 11) {
-                Link("申请 \(keyLabel)", destination: provider.signupURL)
+                Link(String(format: NSLocalizedString("申请 %1$@", comment: ""), "\(keyLabel)"), destination: provider.signupURL)
                     .accessibilityIdentifier(identifier + "-apply")
-                Link("查看 \(keyLabel)", destination: provider.dashboardURL)
-                    .help("登录 \(provider.displayName) 后可在控制台复制 \(keyLabel)")
+                Link(String(format: NSLocalizedString("查看 %1$@", comment: ""), "\(keyLabel)"), destination: provider.dashboardURL)
+                    .help(String(format: NSLocalizedString("登录 %1$@ 后可在控制台复制 %2$@", comment: ""), "\(provider.displayName)", "\(keyLabel)"))
                     .accessibilityIdentifier(identifier + "-dashboard")
                 Spacer(minLength: 3)
                 if saved {
                     if confirmsRemoval {
-                        Button("取消") { confirmsRemoval = false }
-                        Button("确认移除", role: .destructive, action: remove)
+                        Button(NSLocalizedString("取消", comment: "")) { confirmsRemoval = false }
+                        Button(NSLocalizedString("确认移除", comment: ""), role: .destructive, action: remove)
                             .accessibilityIdentifier(identifier + "-confirm-remove")
                     } else {
-                        Button("移除") { confirmsRemoval = true }
+                        Button(NSLocalizedString("移除", comment: "")) { confirmsRemoval = true }
                             .accessibilityIdentifier(identifier + "-remove")
                     }
                 }
@@ -152,11 +163,11 @@ private struct LocationCredentialRow: View {
     @ViewBuilder private var statusLabel: some View {
         switch status {
         case .saved:
-            Label("已保存", systemImage: "checkmark.circle.fill").foregroundStyle(WhiskerPalette.accent)
+            Label(NSLocalizedString("已保存", comment: ""), systemImage: "checkmark.circle.fill").foregroundStyle(WhiskerPalette.accent)
         case .missing:
-            Text("未设置").foregroundStyle(.secondary)
+            Text(NSLocalizedString("未设置", comment: "")).foregroundStyle(.secondary)
         case .unavailable:
-            Text("读取失败").foregroundStyle(.secondary)
+            Text(NSLocalizedString("读取失败", comment: "")).foregroundStyle(.secondary)
         case nil:
             EmptyView()
         }
@@ -195,20 +206,20 @@ struct LoginItemControls: View {
 
     var body: some View {
         HStack {
-            Toggle("登录时启动", isOn: Binding(get: { settings.isEnabled }, set: { enabled in
+            Toggle(NSLocalizedString("登录时启动", comment: ""), isOn: Binding(get: { settings.isEnabled }, set: { enabled in
                 Task { await settings.setEnabled(enabled) }
             }))
             .toggleStyle(.switch)
             .disabled(settings.isBusy)
-            .help("登录 macOS 后自动在菜单栏运行 NetWhisker")
+            .help(NSLocalizedString("登录 macOS 后自动在菜单栏运行 NetWhisker", comment: ""))
             .accessibilityIdentifier("launchAtLoginToggle")
             if settings.isBusy { ProgressView().controlSize(.small) }
         }
         if settings.status == .requiresApproval {
             Text(settings.statusMessage).font(.caption).foregroundStyle(.secondary)
             HStack {
-                Button("打开系统设置") { Task { await settings.openSystemSettings() } }
-                Button("取消申请") { Task { await settings.setEnabled(false) } }
+                Button(NSLocalizedString("打开系统设置", comment: "")) { Task { await settings.openSystemSettings() } }
+                Button(NSLocalizedString("取消申请", comment: "")) { Task { await settings.setEnabled(false) } }
                     .disabled(settings.isBusy)
             }
         } else if !settings.isBusy && (settings.status == .notFound || settings.status == .unknown) {

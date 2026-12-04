@@ -46,7 +46,7 @@ public struct DNSResolver: Identifiable, Sendable, Equatable, Codable {
     }
 
     public var label: String {
-        [section, domain, interfaceName].compactMap { $0 }.joined(separator: " · ")
+        [NSLocalizedString(section, comment: ""), domain, interfaceName].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
@@ -186,40 +186,40 @@ public enum DNSWriteAction: CaseIterable, Sendable, Hashable {
 
     public var presetTitle: String {
         switch self {
-        case .automatic: "默认（自动）"
-        case .loopback: "本机回环"
+        case .automatic: NSLocalizedString("默认（自动）", comment: "")
+        case .loopback: NSLocalizedString("本机回环", comment: "")
         case .dns114: "114 DNS"
-        case .ali: "阿里 DNS"
-        case .dnsPod: "腾讯 DNSPod"
+        case .ali: NSLocalizedString("阿里 DNS", comment: "")
+        case .dnsPod: NSLocalizedString("腾讯 DNSPod", comment: "")
         case .cloudflare: "Cloudflare"
         case .google: "Google DNS"
         case .quad9: "Quad9"
-        case .cloudflareFamily: "Cloudflare 家庭版"
-        case .custom: "自定义"
+        case .cloudflareFamily: NSLocalizedString("Cloudflare 家庭版", comment: "")
+        case .custom: NSLocalizedString("自定义", comment: "")
         }
     }
 
     public var presetDescription: String {
         switch self {
-        case .automatic: "使用当前网络提供的 DNS"
-        case .loopback: "使用本机的 DNS 服务，例如 Clash"
-        case .dns114, .ali, .dnsPod: "国内公共 DNS"
-        case .cloudflare, .google: "通用公共 DNS"
-        case .quad9: "拦截已知恶意域名"
-        case .cloudflareFamily: "过滤恶意域名和成人内容"
-        case .custom: "手动填写 IPv4 或 IPv6 地址"
+        case .automatic: NSLocalizedString("使用当前网络提供的 DNS", comment: "")
+        case .loopback: NSLocalizedString("使用本机的 DNS 服务，例如 Clash", comment: "")
+        case .dns114, .ali, .dnsPod: NSLocalizedString("国内公共 DNS", comment: "")
+        case .cloudflare, .google: NSLocalizedString("通用公共 DNS", comment: "")
+        case .quad9: NSLocalizedString("拦截已知恶意域名", comment: "")
+        case .cloudflareFamily: NSLocalizedString("过滤恶意域名和成人内容", comment: "")
+        case .custom: NSLocalizedString("手动填写 IPv4 或 IPv6 地址", comment: "")
         }
     }
 
     public func validatedManualServers() throws -> [String] {
         guard case .custom(let servers) = self else { return manualServers }
-        guard !servers.isEmpty else { throw DNSConfigurationError.failure("请输入至少一个 DNS 地址。") }
+        guard !servers.isEmpty else { throw DNSConfigurationError.failure(NSLocalizedString("请输入至少一个 DNS 地址。", comment: "")) }
         var seen = Set<String>()
         var validated: [String] = []
         for value in servers {
             let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !value.contains("%"), !value.utf8.contains(0), let address = IPAddress(value) else {
-                throw DNSConfigurationError.failure("请输入有效的 IPv4 或 IPv6 地址。")
+                throw DNSConfigurationError.failure(NSLocalizedString("请输入有效的 IPv4 或 IPv6 地址。", comment: ""))
             }
             if seen.insert(address.value).inserted { validated.append(address.value) }
         }
@@ -247,11 +247,11 @@ public protocol DNSConfigurationProviding: Sendable {
 public extension DNSConfigurationProviding {
     /// Providers that only support explicit service writes cannot safely promise a guarded primary write.
     func writePrimary(serviceID: String, action: DNSWriteAction) async -> DNSWriteResult {
-        DNSWriteResult(status: .failed, message: "当前配置服务无法验证主网络，无法执行快捷切换。")
+        DNSWriteResult(status: .failed, message: NSLocalizedString("当前配置服务无法验证主网络，无法执行快捷切换。", comment: ""))
     }
 
     func writeCurrentAdapter(serviceID: String, action: DNSWriteAction) async -> DNSWriteResult {
-        DNSWriteResult(status: .failed, message: "当前配置服务无法验证网卡，无法写入 DNS。")
+        DNSWriteResult(status: .failed, message: NSLocalizedString("当前配置服务无法验证网卡，无法写入 DNS。", comment: ""))
     }
 
 }
@@ -274,9 +274,9 @@ public enum DNSConfigurationError: Error, LocalizedError, Sendable {
     case failure(String)
     public var errorDescription: String? {
         switch self {
-        case .cancelled: "已取消授权，未修改 DNS。"
-        case .primaryChanged: "主网络服务已变化，请重新打开 DNS 菜单。"
-        case .adapterChanged: "当前网卡已变化，请重新选择 DNS。"
+        case .cancelled: NSLocalizedString("已取消授权，未修改 DNS。", comment: "")
+        case .primaryChanged: NSLocalizedString("主网络服务已变化，请重新打开 DNS 菜单。", comment: "")
+        case .adapterChanged: NSLocalizedString("当前网卡已变化，请重新选择 DNS。", comment: "")
         case .failure(let message): message
         }
     }
@@ -360,19 +360,19 @@ public final class DNSConfigurationController: DNSConfigurationProviding, Sendab
                 }
                 guard let verified = snapshot.services.first(where: { $0.id == serviceID }),
                       verified.manualServers == expected else {
-                    return DNSWriteResult(status: .verificationFailed, message: "系统已接受保存和应用请求，但回读的手动 DNS 与目标不一致。请检查当前配置。", snapshot: snapshot)
+                    return DNSWriteResult(status: .verificationFailed, message: NSLocalizedString("系统已接受保存和应用请求，但回读的手动 DNS 与目标不一致。请检查当前配置。", comment: ""), snapshot: snapshot)
                 }
                 let destination = "「\(verified.name)」"
                 if let changed = target.changedAfterWrite(in: snapshot) {
-                    return DNSWriteResult(status: .applied, message: "已更新\(destination)的 DNS。\(changed.localizedDescription)", snapshot: snapshot)
+                    return DNSWriteResult(status: .applied, message: String(format: NSLocalizedString("已更新%1$@的 DNS。%2$@", comment: ""), "\(destination)", "\(changed.localizedDescription)"), snapshot: snapshot)
                 }
                 let message = expected.isEmpty
-                    ? "已清空\(destination)的手动 DNS。"
-                    : "\(destination)的手动 DNS 已设为 \(expected.joined(separator: "、"))。"
+                    ? String(format: NSLocalizedString("已清空%1$@的手动 DNS。", comment: ""), "\(destination)")
+                    : String(format: NSLocalizedString("%1$@的手动 DNS 已设为 %2$@。", comment: ""), "\(destination)", "\(expected.joined(separator: "、"))")
                 return DNSWriteResult(status: .applied, message: message, snapshot: snapshot)
             } catch {
                 let status: DNSWriteStatus = transaction.status == .applied ? .verificationFailed : transaction.status
-                return DNSWriteResult(status: status, message: transaction.message + " 回读失败：\(error.localizedDescription)")
+                return DNSWriteResult(status: status, message: transaction.message + String(format: NSLocalizedString(" 回读失败：%1$@", comment: ""), "\(error.localizedDescription)"))
             }
         }.value
     }
@@ -392,7 +392,7 @@ enum DNSWriteTransaction {
     static func perform(session: any DNSPreferencesSession, serviceID: String, servers: [String],
                         validateTarget: () throws -> Void) -> DNSWriteResult {
         guard !serviceID.isEmpty else {
-            return DNSWriteResult(status: .failed, message: "没有可配置的网络服务，请刷新后重试。")
+            return DNSWriteResult(status: .failed, message: NSLocalizedString("没有可配置的网络服务，请刷新后重试。", comment: ""))
         }
         var committed = false
         var locked = false
@@ -412,24 +412,24 @@ enum DNSWriteTransaction {
             try validateTarget()
             try session.commit(); committed = true
             try session.apply()
-            return DNSWriteResult(status: .applied, message: "手动 DNS 已保存，系统已接受应用请求。")
+            return DNSWriteResult(status: .applied, message: NSLocalizedString("手动 DNS 已保存，系统已接受应用请求。", comment: ""))
         } catch DNSConfigurationError.primaryChanged {
             return DNSWriteResult(status: .failed, message: DNSConfigurationError.primaryChanged.localizedDescription)
         } catch DNSConfigurationError.adapterChanged {
             return DNSWriteResult(status: .failed, message: DNSConfigurationError.adapterChanged.localizedDescription)
         } catch DNSConfigurationError.cancelled {
             return DNSWriteResult(status: committed ? .savedButNotApplied : .cancelled,
-                message: committed ? "手动 DNS 已保存，但应用时取消了授权。持久配置可能已改变。" : "已取消授权，未修改 DNS。")
+                message: committed ? NSLocalizedString("手动 DNS 已保存，但应用时取消了授权。持久配置可能已改变。", comment: "") : NSLocalizedString("已取消授权，未修改 DNS。", comment: ""))
         } catch {
             return DNSWriteResult(status: committed ? .savedButNotApplied : .failed,
-                message: committed ? "手动 DNS 已保存，但应用失败：\(error.localizedDescription)" : "未保存 DNS：\(error.localizedDescription)")
+                message: committed ? String(format: NSLocalizedString("手动 DNS 已保存，但应用失败：%1$@", comment: ""), "\(error.localizedDescription)") : String(format: NSLocalizedString("未保存 DNS：%1$@", comment: ""), "\(error.localizedDescription)"))
         }
     }
 }
 
 public enum SystemDNSReader {
     public static func read() throws -> DNSConfigurationSnapshot {
-        guard let preferences = SCPreferencesCreate(nil, "NetWhisker" as CFString, nil) else { throw systemError("无法读取网络服务") }
+        guard let preferences = SCPreferencesCreate(nil, "NetWhisker" as CFString, nil) else { throw systemError(NSLocalizedString("无法读取网络服务", comment: "")) }
         let currentServices = currentNetworkServices(in: preferences)
         let services = currentServices ?? (SCNetworkServiceCopyAll(preferences) as? [SCNetworkService]) ?? []
         let configurableIDs = configurableServiceIDs(in: currentServices ?? [])
@@ -478,7 +478,7 @@ public enum SystemDNSReader {
     private static func readCurrentServices() throws -> [SCNetworkService] {
         guard let preferences = SCPreferencesCreate(nil, "NetWhisker" as CFString, nil),
               let services = currentNetworkServices(in: preferences) else {
-            throw systemError("无法读取当前网络位置")
+            throw systemError(NSLocalizedString("无法读取当前网络位置", comment: ""))
         }
         return services
     }
@@ -556,7 +556,7 @@ public enum SystemDNSReader {
         if includeServices { patterns.append("State:/Network/Service/[^/]+/(IPv4|IPv6)") }
         guard let store = SCDynamicStoreCreate(nil, "NetWhisker snapshot" as CFString, nil, nil),
               let values = SCDynamicStoreCopyMultiple(store, keys as CFArray, patterns as CFArray) as? [String: Any] else {
-            throw systemError("无法读取当前网络状态")
+            throw systemError(NSLocalizedString("无法读取当前网络状态", comment: ""))
         }
         return values
     }
@@ -588,13 +588,13 @@ public final class SystemDNSPreferencesSession: DNSPreferencesSession {
         }
         guard status == errAuthorizationSuccess else { throw authorizationError(status) }
         guard let preferences = SCPreferencesCreateWithAuthorization(nil, "NetWhisker" as CFString, nil, reference) else {
-            throw systemError("无法创建网络配置会话")
+            throw systemError(NSLocalizedString("无法创建网络配置会话", comment: ""))
         }
         self.preferences = preferences
     }
 
     public func lock() throws {
-        guard let preferences, SCPreferencesLock(preferences, false) else { throw systemError("网络配置正在使用中或无法锁定") }
+        guard let preferences, SCPreferencesLock(preferences, false) else { throw systemError(NSLocalizedString("网络配置正在使用中或无法锁定", comment: "")) }
     }
     public func configuration(serviceID: String) throws -> [String: Any] {
         let service = try service(serviceID)
@@ -606,16 +606,16 @@ public final class SystemDNSPreferencesSession: DNSPreferencesSession {
         var dns = SCNetworkServiceCopyProtocol(service, kSCNetworkProtocolTypeDNS)
         if dns == nil {
             if configuration.isEmpty { return }
-            guard SCNetworkServiceAddProtocolType(service, kSCNetworkProtocolTypeDNS) else { throw systemError("此网络服务无法配置 DNS") }
+            guard SCNetworkServiceAddProtocolType(service, kSCNetworkProtocolTypeDNS) else { throw systemError(NSLocalizedString("此网络服务无法配置 DNS", comment: "")) }
             dns = SCNetworkServiceCopyProtocol(service, kSCNetworkProtocolTypeDNS)
         }
-        guard let dns, SCNetworkProtocolSetConfiguration(dns, configuration as CFDictionary) else { throw systemError("无法更新 DNS 地址") }
+        guard let dns, SCNetworkProtocolSetConfiguration(dns, configuration as CFDictionary) else { throw systemError(NSLocalizedString("无法更新 DNS 地址", comment: "")) }
     }
     public func commit() throws {
-        guard let preferences, SCPreferencesCommitChanges(preferences) else { throw systemError("保存网络配置失败") }
+        guard let preferences, SCPreferencesCommitChanges(preferences) else { throw systemError(NSLocalizedString("保存网络配置失败", comment: "")) }
     }
     public func apply() throws {
-        guard let preferences, SCPreferencesApplyChanges(preferences) else { throw systemError("应用网络配置失败") }
+        guard let preferences, SCPreferencesApplyChanges(preferences) else { throw systemError(NSLocalizedString("应用网络配置失败", comment: "")) }
     }
     public func unlock() { if let preferences { SCPreferencesUnlock(preferences) } }
     private func service(_ id: String) throws -> SCNetworkService {
@@ -623,14 +623,14 @@ public final class SystemDNSPreferencesSession: DNSPreferencesSession {
               let services = SystemDNSReader.currentNetworkServices(in: preferences),
               let service = services.first(where: { SCNetworkServiceGetServiceID($0) as String? == id }),
               SystemDNSReader.configurableServiceIDs(in: [service]).contains(id) else {
-            throw DNSConfigurationError.failure("选定的网卡已不可配置，请刷新后重新选择。")
+            throw DNSConfigurationError.failure(NSLocalizedString("选定的网卡已不可配置，请刷新后重新选择。", comment: ""))
         }
         return service
     }
 }
 
 private func authorizationError(_ code: OSStatus) -> DNSConfigurationError {
-    code == errAuthorizationCanceled ? .cancelled : .failure("系统授权失败（\(code)）。")
+    code == errAuthorizationCanceled ? .cancelled : .failure(String(format: NSLocalizedString("系统授权失败（%1$@）。", comment: ""), "\(code)"))
 }
 private func systemError(_ prefix: String) -> DNSConfigurationError {
     let code = SCError()

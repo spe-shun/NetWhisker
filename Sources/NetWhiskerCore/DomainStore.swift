@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public struct DomainEntry: Identifiable, Codable, Equatable, Sendable {
@@ -47,12 +48,12 @@ public enum DomainStoreError: LocalizedError {
     case invalidDomain, duplicate, unreadable, missing, queryUnreadable, queryUnwritable
     public var errorDescription: String? {
         switch self {
-        case .invalidDomain: "请输入有效域名，例如 example.com；国际化域名请使用 Punycode。"
-        case .duplicate: "该域名已存在。"
-        case .missing: "该域名已删除，请取消编辑后重新添加。"
-        case .unreadable: "无法读取已保存的域名列表。原数据已保留，请检查本机偏好设置。"
-        case .queryUnreadable: "无法读取已保存的查询结果。原数据已保留，请检查本机偏好设置。"
-        case .queryUnwritable: "无法保存查询结果，请检查查询数据和本机偏好设置。"
+        case .invalidDomain: NSLocalizedString("请输入有效域名，例如 example.com；国际化域名请使用 Punycode。", comment: "")
+        case .duplicate: NSLocalizedString("该域名已存在。", comment: "")
+        case .missing: NSLocalizedString("该域名已删除，请取消编辑后重新添加。", comment: "")
+        case .unreadable: NSLocalizedString("无法读取已保存的域名列表。原数据已保留，请检查本机偏好设置。", comment: "")
+        case .queryUnreadable: NSLocalizedString("无法读取已保存的查询结果。原数据已保留，请检查本机偏好设置。", comment: "")
+        case .queryUnwritable: NSLocalizedString("无法保存查询结果，请检查查询数据和本机偏好设置。", comment: "")
         }
     }
 }
@@ -72,6 +73,26 @@ public enum DomainStoreError: LocalizedError {
               entries.allSatisfy({ (try? DomainValidation.normalize($0.domain)) == $0.domain }) else {
             throw DomainStoreError.unreadable
         }
+        // Old versions seeded seven domains in a fixed order. Only remove the
+        // retired entry when that original sequence identifies it as a preset.
+        let migrationKey = key + ".retiredPresetRemoved"
+        guard !defaults.bool(forKey: migrationKey) else { return entries }
+        if entries.count >= 7 {
+            // Match the original preset sequence without shipping the retired domain list.
+            let names = entries.prefix(7).map(\.domain).joined(separator: "\n")
+            let digest = SHA256.hash(data: Data(names.utf8)).map { String(format: "%02x", $0) }.joined()
+            if digest == "f7840c8e14396f97fdf4c9436a502fe58b4bda028f08a08aaa943a29cab0577a" ||
+                digest == "857d7db3bd3680c41db965a0d436e904ed44af0c81ed47b3195e664e4f741401" {
+                var retained = entries
+                let removed = retained.remove(at: 6)
+                let queries = try loadQueries().filter { $0.entry.id != removed.id }
+                try saveQueries(queries)
+                try save(retained)
+                defaults.set(true, forKey: migrationKey)
+                return retained
+            }
+        }
+        defaults.set(true, forKey: migrationKey)
         return entries
     }
     public func save(_ entries: [DomainEntry]) throws {

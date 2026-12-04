@@ -17,8 +17,8 @@ public protocol LocationCredentialManaging: LocationCredentialProviding {
 public struct LocationCredentialStore: LocationCredentialManaging {
     private let directory: URL
     private static let filename = "locations.json"
-    private static let readFailure = QueryFailure("无法读取本机 IP 归属地凭据文件，请检查文件格式与访问权限。")
-    private static let writeFailure = QueryFailure("无法保存本机 IP 归属地凭据，请检查文件访问权限。")
+    private static let readFailure = QueryFailure(NSLocalizedString("无法读取本机 IP 归属地凭据文件，请检查文件格式与访问权限。", comment: ""))
+    private static let writeFailure = QueryFailure(NSLocalizedString("无法保存本机 IP 归属地凭据，请检查文件访问权限。", comment: ""))
 
     public init(directory: URL = URL.applicationSupportDirectory.appending(path: "com.speshun.netwhisker/credentials", directoryHint: .isDirectory)) {
         self.directory = directory
@@ -101,7 +101,7 @@ public struct LocationCredentialStore: LocationCredentialManaging {
     private static func validated(_ value: String?, for provider: LocationAccountProvider) throws -> String? {
         guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
         guard trimmed.utf8.count <= 2_000, trimmed.utf8.allSatisfy({ (33...126).contains($0) }) else {
-            throw QueryFailure("\(provider.displayName) 凭据格式无效。")
+            throw QueryFailure(String(format: NSLocalizedString("%1$@ 凭据格式无效。", comment: ""), "\(provider.displayName)"))
         }
         return trimmed
     }

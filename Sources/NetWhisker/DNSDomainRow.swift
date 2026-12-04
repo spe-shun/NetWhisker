@@ -24,15 +24,15 @@ struct DomainResultRow: View {
                     if let date = row.queriedAt {
                         let age = QueryAge.label(for: date, relativeTo: model.presentationDate)
                         HStack(spacing: 5) {
-                            Text(age).accessibilityLabel("上次查询：\(age)")
-                            if row.phase == .cancelled { Text("已取消") }
+                            Text(age).accessibilityLabel(String(format: NSLocalizedString("上次查询：%1$@", comment: ""), "\(age)"))
+                            if row.phase == .cancelled { Text(NSLocalizedString("已取消", comment: "")) }
                         }.font(.caption).foregroundStyle(.secondary)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if row.phase.isBusy { ProgressView().controlSize(.mini).accessibilityLabel(row.phase.label) }
                 if row.isStale {
                     Image(systemName: "clock.badge.exclamationmark").foregroundStyle(.orange)
-                        .help("网络配置已变化，结果待刷新").accessibilityLabel("待刷新")
+                        .help(NSLocalizedString("网络配置已变化，结果待刷新", comment: "")).accessibilityLabel(NSLocalizedString("待刷新", comment: ""))
                 }
                 if row.result != nil {
                     Button {
@@ -43,8 +43,8 @@ struct DomainResultRow: View {
                             .padding(.horizontal, 5).frame(minHeight: 24)
                     }
                     .buttonStyle(.plain).foregroundStyle(WhiskerPalette.accent)
-                    .accessibilityLabel("\(count) 个地址，查看查询详情")
-                    .help("查看查询时间、耗时和当时的 DNS 配置入口")
+                    .accessibilityLabel(String(format: NSLocalizedString("%1$@ 个地址，查看查询详情", comment: ""), "\(count)"))
+                    .help(NSLocalizedString("查看查询时间、耗时和当时的 DNS 配置入口", comment: ""))
                     .popover(isPresented: $showQueryDetails) { queryDetails }
                 } else if !isFailed && !row.phase.isBusy {
                     Text(row.phase.label).font(.caption).foregroundStyle(.secondary)
@@ -55,12 +55,12 @@ struct DomainResultRow: View {
                     Image(systemName: row.phase.isBusy ? "xmark" : "arrow.clockwise")
                         .frame(width: 24, height: 26).contentShape(Rectangle())
                 }.buttonStyle(.plain).foregroundStyle(WhiskerPalette.accent)
-                    .help(row.phase.isBusy ? "取消查询" : "查询 \(row.entry.domain)")
-                    .accessibilityLabel(row.phase.isBusy ? "取消 \(row.entry.domain)" : "查询 \(row.entry.domain)")
+                    .help(row.phase.isBusy ? NSLocalizedString("取消查询", comment: "") : String(format: NSLocalizedString("查询 %1$@", comment: ""), "\(row.entry.domain)"))
+                    .accessibilityLabel(row.phase.isBusy ? String(format: NSLocalizedString("取消 %1$@", comment: ""), "\(row.entry.domain)") : String(format: NSLocalizedString("查询 %1$@", comment: ""), "\(row.entry.domain)"))
                 Button(action: edit) {
                     Image(systemName: "pencil").frame(width: 24, height: 26).contentShape(Rectangle())
                 }.buttonStyle(.plain).foregroundStyle(.secondary).disabled(!canEdit)
-                    .accessibilityLabel("编辑 \(row.entry.domain)").help("编辑或删除域名")
+                    .accessibilityLabel(String(format: NSLocalizedString("编辑 %1$@", comment: ""), "\(row.entry.domain)")).help(NSLocalizedString("编辑或删除域名", comment: ""))
             }
             if isFailed {
                 Label(row.phase.label, systemImage: "exclamationmark.circle")
@@ -77,7 +77,7 @@ struct DomainResultRow: View {
                             model.refreshPresentationDate()
                             expanded.toggle()
                         } label: {
-                            Label(expanded ? "收起地址" : "展开其余 \(count - 2) 个地址",
+                            Label(expanded ? NSLocalizedString("收起地址", comment: "") : String(format: NSLocalizedString("展开其余 %1$@ 个地址", comment: ""), "\(count - 2)"),
                                   systemImage: expanded ? "chevron.up" : "chevron.down")
                                 .font(.caption.weight(.medium)).padding(.vertical, 2)
                         }.buttonStyle(.plain).foregroundStyle(WhiskerPalette.accent)
@@ -109,7 +109,7 @@ struct DomainResultRow: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 8) {
                 Text(group.family).font(.caption.weight(.semibold)).foregroundStyle(WhiskerPalette.accent)
-                Label(group.interface ?? "无路由", systemImage: "arrow.triangle.branch").font(.caption)
+                Label(group.interface ?? NSLocalizedString("无路由", comment: ""), systemImage: "arrow.triangle.branch").font(.caption)
             }
             if group.location.status == .available || group.location.status == .notPublic {
                 Label(group.location.text, systemImage: "mappin")
@@ -126,10 +126,10 @@ struct DomainResultRow: View {
                         NSPasteboard.general.setString(address.ip, forType: .string)
                     } label: {
                         Image(systemName: "doc.on.doc").frame(width: 23, height: 23).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityLabel("复制 \(address.ip)").help("复制 IP 地址")
+                    }.buttonStyle(.plain).accessibilityLabel(String(format: NSLocalizedString("复制 %1$@", comment: ""), "\(address.ip)")).help(NSLocalizedString("复制 IP 地址", comment: ""))
                     if let url = address.browserLeaksURL {
                         Link(destination: url) { Image(systemName: "arrow.up.right").frame(width: 23, height: 23) }
-                            .accessibilityLabel("在 BrowserLeaks 查看 \(address.ip)").help("在 BrowserLeaks 查看 \(address.ip)")
+                            .accessibilityLabel(String(format: NSLocalizedString("在 BrowserLeaks 查看 %1$@", comment: ""), "\(address.ip)")).help(String(format: NSLocalizedString("在 BrowserLeaks 查看 %1$@", comment: ""), "\(address.ip)"))
                     }
                 }.font(.caption)
             }
@@ -142,8 +142,8 @@ struct DomainResultRow: View {
     private var queryDetails: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let date = row.queriedAt { Text(date, format: .dateTime.year().month().day().hour().minute().second()) }
-            if let result = row.result { Text(String(format: "查询总耗时 %.2f 秒", result.elapsed)) }
-            Text("DNS 配置入口：\(row.dnsServers.isEmpty ? "未记录" : row.dnsServers.joined(separator: "、"))")
+            if let result = row.result { Text(String(format: NSLocalizedString("查询总耗时 %.2f 秒", comment: ""), result.elapsed)) }
+            Text(String(format: NSLocalizedString("DNS 配置入口：%1$@", comment: ""), "\(row.dnsServers.isEmpty ? NSLocalizedString("未记录", comment: "") : row.dnsServers.joined(separator: "、"))"))
         }.font(.callout).textSelection(.enabled).padding(14).frame(maxWidth: 320)
     }
 }
@@ -155,9 +155,9 @@ struct LocationNotice: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
-            Text(location.status == .rateLimited ? "IP 归属地服务暂时限制访问" : "部分 IP 归属地查询失败")
+            Text(location.status == .rateLimited ? NSLocalizedString("IP 归属地服务暂时限制访问", comment: "") : NSLocalizedString("部分 IP 归属地查询失败", comment: ""))
             Button { showError.toggle() } label: { Image(systemName: "info.circle") }
-                .buttonStyle(.plain).help(location.text).accessibilityLabel("查看归属地错误")
+                .buttonStyle(.plain).help(location.text).accessibilityLabel(NSLocalizedString("查看归属地错误", comment: ""))
                 .popover(isPresented: $showError) {
                     Text(location.text).font(.callout).textSelection(.enabled).padding(16).frame(maxWidth: 340)
                 }
@@ -184,21 +184,21 @@ struct InlineDomainEditor: View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
                 SiteIconView(domain: originalDomain, png: iconData)
-                TextField("域名", text: $value, prompt: Text(verbatim: "example.com"))
+                TextField(NSLocalizedString("域名", comment: ""), text: $value, prompt: Text(verbatim: "example.com"))
                     .textFieldStyle(.roundedBorder).font(.body)
                     .autocorrectionDisabled().focused(focus).onSubmit(save)
                     .disabled(confirmDeletion)
                     .accessibilityIdentifier("domainEditorField")
-                    .help("只填写域名，不包含 https://、路径或端口")
+                    .help(NSLocalizedString("只填写域名，不包含 https://、路径或端口", comment: ""))
                 Button(action: save) {
                     Image(systemName: "checkmark").fontWeight(.semibold).frame(width: 17, height: 18)
                 }.buttonStyle(.glassProminent).tint(WhiskerPalette.accent).controlSize(.small)
                     .disabled(confirmDeletion || value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .accessibilityLabel("保存域名").accessibilityIdentifier("domainEditorSave").help("保存")
+                    .accessibilityLabel(NSLocalizedString("保存域名", comment: "")).accessibilityIdentifier("domainEditorSave").help(NSLocalizedString("保存", comment: ""))
                 Button(action: cancel) {
                     Image(systemName: "xmark").frame(width: 24, height: 26).contentShape(Rectangle())
                 }.buttonStyle(.plain).foregroundStyle(.secondary)
-                    .accessibilityLabel("取消编辑").help("取消")
+                    .accessibilityLabel(NSLocalizedString("取消编辑", comment: "")).help(NSLocalizedString("取消", comment: ""))
             }
             if let error {
                 Label(error, systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(.red)
@@ -208,17 +208,17 @@ struct InlineDomainEditor: View {
             if originalDomain != nil {
                 HStack(spacing: 8) {
                     if confirmDeletion {
-                        Text("删除这个域名？")
+                        Text(NSLocalizedString("删除这个域名？", comment: ""))
                         Spacer(minLength: 0)
-                        Button("取消", action: cancelDelete)
-                        Button("确认删除", role: .destructive, action: delete)
+                        Button(NSLocalizedString("取消", comment: ""), action: cancelDelete)
+                        Button(NSLocalizedString("确认删除", comment: ""), role: .destructive, action: delete)
                             .accessibilityIdentifier("domainEditorDeleteConfirm")
                     } else {
-                        Button("重新获取图标", systemImage: "arrow.clockwise", action: refreshIcon)
+                        Button(NSLocalizedString("重新获取图标", comment: ""), systemImage: "arrow.clockwise", action: refreshIcon)
                             .buttonStyle(.plain).foregroundStyle(WhiskerPalette.accent).disabled(isLoadingIcon)
                         if isLoadingIcon { ProgressView().controlSize(.mini) }
                         Spacer(minLength: 0)
-                        Button("删除域名", systemImage: "trash", role: .destructive, action: requestDelete)
+                        Button(NSLocalizedString("删除域名", comment: ""), systemImage: "trash", role: .destructive, action: requestDelete)
                             .buttonStyle(.plain).foregroundStyle(.red)
                             .accessibilityIdentifier("domainEditorDelete")
                     }

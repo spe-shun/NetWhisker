@@ -16,10 +16,10 @@ struct EnvironmentRouteTableView: NSViewRepresentable {
         table.usesAlternatingRowBackgroundColors = true
         table.columnAutoresizingStyle = .noColumnAutoresizing
         table.setAccessibilityIdentifier("environment-route-table")
-        table.setAccessibilityLabel("路由表")
+        table.setAccessibilityLabel(NSLocalizedString("路由表", comment: ""))
         for field in Column.allCases {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(field.rawValue))
-            column.title = field.rawValue
+            column.title = NSLocalizedString(field.rawValue, comment: "")
             column.minWidth = 48
             column.width = field.width
             column.resizingMask = .userResizingMask
@@ -96,7 +96,7 @@ struct EnvironmentRouteTableView: NSViewRepresentable {
             var help = raw
             if field == .flags {
                 for flag in raw {
-                    help += "\n\(flag)  \(flagMeanings[flag] ?? "未知标志")"
+                    help += "\n\(flag)  \(flagMeanings[flag] ?? NSLocalizedString("未知标志", comment: ""))"
                 }
             }
             label.toolTip = help
@@ -114,7 +114,7 @@ struct EnvironmentRouteTableView: NSViewRepresentable {
             guard row >= 0, column >= 0,
                   let label = view(atColumn: column, row: row, makeIfNecessary: false) as? NSTextField else { return nil }
             let menu = NSMenu()
-            let copy = menu.addItem(withTitle: "拷贝", action: #selector(copyCell(_:)), keyEquivalent: "")
+            let copy = menu.addItem(withTitle: NSLocalizedString("拷贝", comment: ""), action: #selector(copyCell(_:)), keyEquivalent: "")
             copy.target = self
             copy.representedObject = label.stringValue
             return menu
@@ -129,15 +129,15 @@ struct EnvironmentRouteTableView: NSViewRepresentable {
 
     // Case matters in the flag column from macOS netstat(1).
     private static let flagMeanings: [Character: String] = [
-        "1": "协议专用标志 1", "2": "协议专用标志 2", "3": "协议专用标志 3",
-        "B": "静默丢弃数据包", "b": "广播地址",
-        "C": "使用时派生新路由", "c": "按协议要求派生新路由",
-        "D": "通过重定向动态创建", "G": "经网关转发", "H": "指向单个主机",
-        "I": "限定于指定接口", "i": "持有接口引用",
-        "L": "已有有效的链路层地址映射", "M": "通过重定向动态修改", "m": "组播地址",
-        "R": "拒绝转发，主机或网络不可达", "r": "目标主机是默认路由器",
-        "S": "手动添加的静态路由", "U": "路由可用", "W": "由其他路由派生",
-        "X": "由外部进程解析链路层地址", "Y": "代理路由，派生路由不限于指定接口",
-        "g": "目的地位于公共互联网（策略提示）"
+        "1": NSLocalizedString("协议专用标志 1", comment: ""), "2": NSLocalizedString("协议专用标志 2", comment: ""), "3": NSLocalizedString("协议专用标志 3", comment: ""),
+        "B": NSLocalizedString("静默丢弃数据包", comment: ""), "b": NSLocalizedString("广播地址", comment: ""),
+        "C": NSLocalizedString("使用时派生新路由", comment: ""), "c": NSLocalizedString("按协议要求派生新路由", comment: ""),
+        "D": NSLocalizedString("通过重定向动态创建", comment: ""), "G": NSLocalizedString("经网关转发", comment: ""), "H": NSLocalizedString("指向单个主机", comment: ""),
+        "I": NSLocalizedString("限定于指定接口", comment: ""), "i": NSLocalizedString("持有接口引用", comment: ""),
+        "L": NSLocalizedString("已有有效的链路层地址映射", comment: ""), "M": NSLocalizedString("通过重定向动态修改", comment: ""), "m": NSLocalizedString("组播地址", comment: ""),
+        "R": NSLocalizedString("拒绝转发，主机或网络不可达", comment: ""), "r": NSLocalizedString("目标主机是默认路由器", comment: ""),
+        "S": NSLocalizedString("手动添加的静态路由", comment: ""), "U": NSLocalizedString("路由可用", comment: ""), "W": NSLocalizedString("由其他路由派生", comment: ""),
+        "X": NSLocalizedString("由外部进程解析链路层地址", comment: ""), "Y": NSLocalizedString("代理路由，派生路由不限于指定接口", comment: ""),
+        "g": NSLocalizedString("目的地位于公共互联网（策略提示）", comment: "")
     ]
 }

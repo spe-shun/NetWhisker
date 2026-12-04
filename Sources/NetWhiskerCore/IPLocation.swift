@@ -23,7 +23,7 @@ public struct URLSessionGeoHTTPClient: GeoHTTPClient {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw QueryFailure("IP 归属地服务返回无效响应") }
+        guard let http = response as? HTTPURLResponse else { throw QueryFailure(NSLocalizedString("IP 归属地服务返回无效响应", comment: "")) }
         return GeoHTTPResponse(status: http.statusCode, data: data, retryAfter: http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init))
     }
 }
@@ -53,7 +53,7 @@ public actor DBIPLocationService: IPLocating {
     private var cache: [String: Entry]
     private var flights: [String: Flight] = [:]
     private var rateLimitedUntil: Date?
-    private var rateLimitText = "IP 归属地服务已限流，请稍后重试"
+    private var rateLimitText = NSLocalizedString("IP 归属地服务已限流，请稍后重试", comment: "")
 
     public init(client: any GeoHTTPClient = URLSessionGeoHTTPClient(), defaults: UserDefaults? = .standard, now: @escaping @Sendable () -> Date = Date.init) {
         self.client = client; self.defaults = defaults; self.now = now
@@ -74,8 +74,8 @@ public actor DBIPLocationService: IPLocating {
 
     public func locate(ip: String) async throws -> IPLocationResult {
         try Task.checkCancellation()
-        guard let address = IPAddress(ip) else { return IPLocationResult(text: "无效 IP 地址", status: .notPublic) }
-        guard address.isPublic else { return IPLocationResult(text: address.nonPublicReason ?? "非公网地址", status: .notPublic) }
+        guard let address = IPAddress(ip) else { return IPLocationResult(text: NSLocalizedString("无效 IP 地址", comment: ""), status: .notPublic) }
+        guard address.isPublic else { return IPLocationResult(text: address.nonPublicReason ?? NSLocalizedString("非公网地址", comment: ""), status: .notPublic) }
         let key = address.value
         if let entry = cache[key], now().timeIntervalSince(entry.date) >= 0, now().timeIntervalSince(entry.date) < 86_400 { return entry.result }
         if let rateLimitedUntil, now() < rateLimitedUntil { return IPLocationResult(text: rateLimitText, status: .rateLimited) }
@@ -104,7 +104,7 @@ public actor DBIPLocationService: IPLocating {
 
     private func request(_ ip: String) async throws -> IPLocationResult {
         if let rateLimitedUntil, now() < rateLimitedUntil { return IPLocationResult(text: rateLimitText, status: .rateLimited) }
-        guard let url = URL(string: "https://api.db-ip.com/v2/free/\(ip)") else { return IPLocationResult(text: "无效 IP 地址", status: .failed) }
+        guard let url = URL(string: "https://api.db-ip.com/v2/free/\(ip)") else { return IPLocationResult(text: NSLocalizedString("无效 IP 地址", comment: ""), status: .failed) }
         do {
             let response = try await client.fetch(url)
             try Task.checkCancellation()
@@ -118,27 +118,27 @@ public actor DBIPLocationService: IPLocating {
                 let delay = max(60, min(response.retryAfter ?? (isBlocked ? 3_600 : 300), 86_400))
                 let until = timestamp.addingTimeInterval(delay)
                 rateLimitedUntil = until
-                rateLimitText = providerError.isEmpty ? "DB-IP 已限流（HTTP \(response.status)），请稍后重试" : "DB-IP：\(providerError)"
+                rateLimitText = providerError.isEmpty ? String(format: NSLocalizedString("DB-IP 已限流（HTTP %1$@），请稍后重试", comment: ""), "\(response.status)") : "DB-IP：\(providerError)"
                 let entry = RateLimitEntry(created: timestamp, until: until, text: rateLimitText)
                 if let data = try? JSONEncoder().encode(entry) { defaults?.set(data, forKey: rateLimitKey) }
                 return IPLocationResult(text: rateLimitText, status: .rateLimited)
             }
             guard (200..<300).contains(response.status) else {
-                return IPLocationResult(text: providerError.isEmpty ? "DB-IP 请求失败（HTTP \(response.status)）" : "DB-IP：\(providerError)", status: .failed)
+                return IPLocationResult(text: providerError.isEmpty ? String(format: NSLocalizedString("DB-IP 请求失败（HTTP %1$@）", comment: ""), "\(response.status)") : "DB-IP：\(providerError)", status: .failed)
             }
             guard providerError.isEmpty else { return IPLocationResult(text: "DB-IP：\(providerError)", status: .failed) }
             guard let payload, let returnedIP = payload.ipAddress, IPAddress(returnedIP)?.value == IPAddress(ip)?.value else {
-                return IPLocationResult(text: "DB-IP 返回的 IP 不匹配或响应无效", status: .failed)
+                return IPLocationResult(text: NSLocalizedString("DB-IP 返回的 IP 不匹配或响应无效", comment: ""), status: .failed)
             }
             var parts: [String] = []
             for value in [payload.countryName, payload.stateProv, payload.city].compactMap({ $0 }) {
                 let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !value.isEmpty && !parts.contains(value) { parts.append(value) }
             }
-            return IPLocationResult(text: parts.isEmpty ? "DB-IP 未提供归属地" : parts.joined(separator: " · "), status: parts.isEmpty ? .failed : .available)
+            return IPLocationResult(text: parts.isEmpty ? NSLocalizedString("DB-IP 未提供归属地", comment: "") : parts.joined(separator: " · "), status: parts.isEmpty ? .failed : .available)
         } catch {
             try Task.checkCancellation()
-            return IPLocationResult(text: "IP 归属地查询失败：\(error.localizedDescription)", status: .failed)
+            return IPLocationResult(text: String(format: NSLocalizedString("IP 归属地查询失败：%1$@", comment: ""), "\(error.localizedDescription)"), status: .failed)
         }
     }
     private func complete(key: String, id: UUID, result: Result<IPLocationResult, Error>) {

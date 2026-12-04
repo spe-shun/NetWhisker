@@ -35,11 +35,11 @@ struct MenuConsole: View {
     private var rows: some View {
         VStack(spacing: 0) {
             HStack(spacing: size.width < 300 ? 6 : 12) {
-                rate("下载", symbol: "arrow.down.left", color: WhiskerPalette.accent, value: dashboard.traffic?.downloadBytesPerSecond)
-                rate("上传", symbol: "arrow.up.right", color: .blue, value: dashboard.traffic?.uploadBytesPerSecond)
+                rate(NSLocalizedString("下载", comment: ""), symbol: "arrow.down.left", color: WhiskerPalette.accent, value: dashboard.traffic?.downloadBytesPerSecond)
+                rate(NSLocalizedString("上传", comment: ""), symbol: "arrow.up.right", color: .blue, value: dashboard.traffic?.uploadBytesPerSecond)
                 if dashboard.trafficMode == .off {
-                    Text("已关闭").font(.caption).foregroundStyle(.secondary)
-                        .accessibilityLabel("实时网速已关闭")
+                    Text(NSLocalizedString("已关闭", comment: "")).font(.caption).foregroundStyle(.secondary)
+                        .accessibilityLabel(NSLocalizedString("实时网速已关闭", comment: ""))
                 } else {
                     let history = dashboard.menuTrafficHistory
                     if history.count > 1 {
@@ -135,23 +135,23 @@ private struct QuickDNSRow: View {
                 .accessibilityIdentifier("menu-dns-address")
             if model.dnsEnabled {
                 if model.isWriting {
-                    ProgressView().controlSize(.mini).accessibilityLabel("正在保存 DNS")
+                    ProgressView().controlSize(.mini).accessibilityLabel(NSLocalizedString("正在保存 DNS", comment: ""))
                 } else if let feedback = writeFeedback {
                     Button { showsFeedback.toggle() } label: {
                         Image(systemName: "info.circle").frame(width: 20, height: 24)
                     }
                     .buttonStyle(.plain).foregroundStyle(.secondary)
-                    .help(feedback).accessibilityLabel("DNS 操作结果，" + feedback)
+                    .help(feedback).accessibilityLabel(NSLocalizedString("DNS 操作结果，", comment: "") + feedback)
                     .popover(isPresented: $showsFeedback) {
                         Text(feedback).font(.callout).textSelection(.enabled).padding(12).frame(maxWidth: 300)
                     }
                 }
-                NativeMenuButton(systemImage: "arrow.left.arrow.right", accessibilityLabel: "切换当前网卡的 DNS",
+                NativeMenuButton(systemImage: "arrow.left.arrow.right", accessibilityLabel: NSLocalizedString("切换当前网卡的 DNS", comment: ""),
                                  items: menuItems)
                     .frame(width: MenuConnectionRow.height, height: MenuConnectionRow.height)
                     .accessibilityIdentifier("menu-dns-switch")
                     .disabled(model.isWriting)
-                    .help("切换当前网卡的 DNS")
+                    .help(NSLocalizedString("切换当前网卡的 DNS", comment: ""))
             }
         }
         .onChange(of: currentAdapter?.id) {
@@ -166,9 +166,9 @@ private struct QuickDNSRow: View {
 
     @ViewBuilder private var addressSummary: some View {
         if !model.dnsEnabled {
-            Text("已关闭").font(.callout).foregroundStyle(.secondary)
+            Text(NSLocalizedString("已关闭", comment: "")).font(.callout).foregroundStyle(.secondary)
         } else if let error = model.configurationError {
-            Label("读取失败", systemImage: "exclamationmark.circle")
+            Label(NSLocalizedString("读取失败", comment: ""), systemImage: "exclamationmark.circle")
                 .font(.callout).foregroundStyle(.orange).help(error).accessibilityLabel(error)
         } else if let first = addresses.first {
             let allAddresses = addresses.joined(separator: "、")
@@ -183,13 +183,13 @@ private struct QuickDNSRow: View {
                 }
             }
             .font(.callout.monospaced()).textSelection(.enabled)
-            .help("系统默认 DNS：\(allAddresses)\n特定域名或接口可能使用其他解析器。")
+            .help(String(format: NSLocalizedString("系统默认 DNS：%1$@\n特定域名或接口可能使用其他解析器。", comment: ""), "\(allAddresses)"))
             .accessibilityElement(children: .ignore).accessibilityLabel(allAddresses)
             .accessibilityAddTraits(.isStaticText)
         } else {
-            Text(model.isLoadingConfiguration ? "读取中…" : "未获取到地址")
+            Text(model.isLoadingConfiguration ? NSLocalizedString("读取中…", comment: "") : NSLocalizedString("未获取到地址", comment: ""))
                 .font(.callout).foregroundStyle(.secondary)
-                .help("系统当前未提供默认 DNS 地址")
+                .help(NSLocalizedString("系统当前未提供默认 DNS 地址", comment: ""))
         }
     }
 
@@ -201,11 +201,11 @@ private struct QuickDNSRow: View {
                 write(action, serviceID: service.id)
             }
         } else {
-            items = [.label(title: model.isLoadingConfiguration ? "正在读取网卡…" : "未识别到可配置的当前网卡")]
+            items = [.label(title: model.isLoadingConfiguration ? NSLocalizedString("正在读取网卡…", comment: "") : NSLocalizedString("未识别到可配置的当前网卡", comment: ""))]
         }
         return items + [
             .separator,
-            .action(title: "DNS 配置…", systemImage: "slider.horizontal.3") { openSettings() }
+            .action(title: NSLocalizedString("DNS 配置…", comment: ""), systemImage: "slider.horizontal.3") { openSettings() }
         ]
     }
 
@@ -235,7 +235,7 @@ struct MenuTrafficChart: View {
         let topLabel = MenuRate.format(top)
         let end = history.last?.sampledAt ?? .now
         let start = end.addingTimeInterval(-NetworkDashboardModel.menuTrafficHistoryDuration)
-        let legend = "参考线从下到上为 0 B/s、\(MenuRate.format(middle))、\(topLabel)"
+        let legend = String(format: NSLocalizedString("参考线从下到上为 0 B/s、%1$@、%2$@", comment: ""), "\(MenuRate.format(middle))", "\(topLabel)")
 
         VStack(alignment: .trailing, spacing: 2) {
             ViewThatFits(in: .horizontal) {
@@ -260,8 +260,8 @@ struct MenuTrafficChart: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isImage)
-        .accessibilityLabel("最近 1 分钟网速趋势，\(history.count) 个样本。\(legend)")
-        .help("最近 1 分钟\n" + legend)
+        .accessibilityLabel(String(format: NSLocalizedString("最近 1 分钟网速趋势，%1$@ 个样本。%2$@", comment: ""), "\(history.count)", "\(legend)"))
+        .help(NSLocalizedString("最近 1 分钟\n", comment: "") + legend)
     }
 }
 

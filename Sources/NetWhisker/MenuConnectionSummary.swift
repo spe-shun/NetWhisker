@@ -9,7 +9,7 @@ struct MenuConnectionSummary: View {
     let openMain: () -> Void
     @State private var copiedAddress: String?
 
-    private let expensiveHelp = "系统标记为高成本网络，例如蜂窝网络或个人热点。"
+    private let expensiveHelp = NSLocalizedString("系统标记为高成本网络，例如蜂窝网络或个人热点。", comment: "")
 
     var body: some View {
         VStack(alignment: .leading, spacing: MenuConnectionRow.spacing) {
@@ -44,12 +44,12 @@ struct MenuConnectionSummary: View {
                 .accessibilityIdentifier("menu-connection-type")
 
                 if details.isExpensive && width >= 270 {
-                    Text("高成本").font(.caption2).foregroundStyle(.secondary)
+                    Text(NSLocalizedString("高成本", comment: "")).font(.caption2).foregroundStyle(.secondary)
                         .fixedSize()
                         .help(expensiveHelp)
                 }
             } else {
-                Label(isLoading ? "正在读取连接…" : "未获取到当前连接",
+                Label(isLoading ? NSLocalizedString("正在读取连接…", comment: "") : NSLocalizedString("未获取到当前连接", comment: ""),
                       systemImage: isLoading ? "network" : "network.slash")
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("menu-connection-type")
@@ -59,15 +59,15 @@ struct MenuConnectionSummary: View {
                 let value = details.linkMegabitsPerSecond.map(linkRate)
                 HStack(spacing: 4) {
                     if width >= 270 {
-                        Text("链路").foregroundStyle(.secondary)
+                        Text(NSLocalizedString("链路", comment: "")).foregroundStyle(.secondary)
                     }
                     Text(value ?? "—").monospacedDigit()
                 }
                 .fixedSize()
-                .help(value == nil ? "未获取到链路速率" : details.kind.linkRateHelp)
+                .help(value == nil ? NSLocalizedString("未获取到链路速率", comment: "") : details.kind.linkRateHelp)
                 .accessibilityElement(children: .ignore)
                 .accessibilityAddTraits(.isStaticText)
-                .accessibilityLabel("链路速率，\(value ?? "未提供")")
+                .accessibilityLabel(String(format: NSLocalizedString("链路速率，%1$@", comment: ""), "\(value ?? NSLocalizedString("未提供", comment: ""))"))
                 .accessibilityIdentifier("menu-link-rate")
             }
             MenuOpenWindowButton(action: openMain)
@@ -99,9 +99,9 @@ struct MenuConnectionSummary: View {
                 .contentShape(Rectangle())
                 .help(addresses.joined(separator: "\n"))
                 .contextMenu {
-                    Button("拷贝 \(title) 地址") { copyAddresses([first]) }
+                    Button(String(format: NSLocalizedString("拷贝 %1$@ 地址", comment: ""), "\(title)")) { copyAddresses([first]) }
                     if addresses.count > 1 {
-                        Button("拷贝全部 \(title) 地址") { copyAddresses(addresses) }
+                        Button(String(format: NSLocalizedString("拷贝全部 %1$@ 地址", comment: ""), "\(title)")) { copyAddresses(addresses) }
                     }
                 }
                 .accessibilityElement(children: .ignore)
@@ -112,7 +112,7 @@ struct MenuConnectionSummary: View {
                 copyButton(title, address: first, identifier: identifier + "-copy")
             } else {
                 Text("—").font(.callout).foregroundStyle(.secondary)
-                    .accessibilityLabel("\(title)，未提供")
+                    .accessibilityLabel(String(format: NSLocalizedString("%1$@，未提供", comment: ""), "\(title)"))
                     .accessibilityIdentifier(identifier + "-address")
             }
         }
@@ -129,7 +129,7 @@ struct MenuConnectionSummary: View {
 
     private func copyButton(_ title: String, address: String, identifier: String) -> some View {
         let copied = copiedAddress == address
-        let label = copied ? "已拷贝 \(title) 地址" : "拷贝 \(title) 地址"
+        let label = copied ? String(format: NSLocalizedString("已拷贝 %1$@ 地址", comment: ""), "\(title)") : String(format: NSLocalizedString("拷贝 %1$@ 地址", comment: ""), "\(title)")
         return Button {
             copyAddresses([address])
         } label: {
@@ -177,9 +177,9 @@ struct MenuOpenWindowButton: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)
-        .accessibilityLabel("打开主窗口")
+        .accessibilityLabel(NSLocalizedString("打开主窗口", comment: ""))
         .accessibilityIdentifier("menu-open-app")
-        .help("打开 NetWhisker 主窗口")
+        .help(NSLocalizedString("打开 NetWhisker 主窗口", comment: ""))
     }
 }
 
@@ -187,10 +187,10 @@ private extension MenuConnectionDetails.Kind {
     var title: String {
         switch self {
         case .wifi: "Wi-Fi"
-        case .ethernet: "网线"
-        case .cellular: "蜂窝网络"
-        case .hotspot: "个人热点"
-        case .other: "网络连接"
+        case .ethernet: NSLocalizedString("网线", comment: "")
+        case .cellular: NSLocalizedString("蜂窝网络", comment: "")
+        case .hotspot: NSLocalizedString("个人热点", comment: "")
+        case .other: NSLocalizedString("网络连接", comment: "")
         }
     }
 
@@ -205,6 +205,6 @@ private extension MenuConnectionDetails.Kind {
     }
 
     var linkRateHelp: String {
-        self == .wifi ? "当前无线链路的发送速率" : "当前接口的链路速率"
+        self == .wifi ? NSLocalizedString("当前无线链路的发送速率", comment: "") : NSLocalizedString("当前接口的链路速率", comment: "")
     }
 }

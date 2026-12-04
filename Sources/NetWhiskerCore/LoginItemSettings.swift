@@ -65,11 +65,11 @@ public final class LoginItemSettings {
 
     public var statusMessage: String {
         switch status {
-        case .enabled: "已开启登录启动。"
-        case .notRegistered: "未开启登录启动。"
-        case .requiresApproval: "需在系统设置中允许登录启动。"
-        case .notFound: "系统未找到此应用的登录项。"
-        case .unknown: "暂时无法确定登录启动状态。"
+        case .enabled: NSLocalizedString("已开启登录启动。", comment: "")
+        case .notRegistered: NSLocalizedString("未开启登录启动。", comment: "")
+        case .requiresApproval: NSLocalizedString("需在系统设置中允许登录启动。", comment: "")
+        case .notFound: NSLocalizedString("系统未找到此应用的登录项。", comment: "")
+        case .unknown: NSLocalizedString("暂时无法确定登录启动状态。", comment: "")
         }
     }
 
@@ -99,8 +99,8 @@ public final class LoginItemSettings {
                 try await service.unregister()
             }
         } catch {
-            if Self.isCancellation(error) { errorMessage = "已取消更改登录启动设置。" }
-            else { errorMessage = "更改登录启动设置失败：\(error.localizedDescription)" }
+            if Self.isCancellation(error) { errorMessage = NSLocalizedString("已取消更改登录启动设置。", comment: "") }
+            else { errorMessage = String(format: NSLocalizedString("更改登录启动设置失败：%1$@", comment: ""), "\(error.localizedDescription)") }
         }
         // Even an error or cancelled task may follow a system-side change. Never guess its result.
         await readStatus(preserveExistingError: true)
@@ -118,7 +118,7 @@ public final class LoginItemSettings {
         do { status = try await service.status() }
         catch {
             status = .unknown
-            let message = "读取登录启动状态失败：\(error.localizedDescription)"
+            let message = String(format: NSLocalizedString("读取登录启动状态失败：%1$@", comment: ""), "\(error.localizedDescription)")
             if preserveExistingError, let previous = errorMessage { errorMessage = previous + " " + message }
             else { errorMessage = message }
         }

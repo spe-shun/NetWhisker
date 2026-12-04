@@ -17,7 +17,7 @@ public final class URLSessionAccountGeoHTTPClient: NSObject, AccountGeoHTTPClien
         let session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         let (data, response) = try await session.data(for: request)
-        guard let response = response as? HTTPURLResponse, data.count <= 65_536 else { throw QueryFailure("归属地服务响应无效") }
+        guard let response = response as? HTTPURLResponse, data.count <= 65_536 else { throw QueryFailure(NSLocalizedString("归属地服务响应无效", comment: "")) }
         let retryAfter = response.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
         return GeoHTTPResponse(status: response.statusCode, data: data, retryAfter: retryAfter)
     }
@@ -43,11 +43,11 @@ public struct SystemIPLocationService: IPLocating, Sendable {
     }
     public func locate(ip: String) async throws -> IPLocationResult {
         try Task.checkCancellation()
-        guard let address = IPAddress(ip) else { return .init(text: "无效 IP 地址", status: .notPublic) }
-        guard address.isPublic else { return .init(text: address.nonPublicReason ?? "非公网地址", status: .notPublic) }
+        guard let address = IPAddress(ip) else { return .init(text: NSLocalizedString("无效 IP 地址", comment: ""), status: .notPublic) }
+        guard address.isPublic else { return .init(text: address.nonPublicReason ?? NSLocalizedString("非公网地址", comment: ""), status: .notPublic) }
         let primary: String?
         do { primary = try credentials.credential(for: .proxycheck) }
-        catch { return .init(text: "proxycheck.io 凭据不可读取，请检查本机 IP 归属地凭据文件。", status: .failed) }
+        catch { return .init(text: NSLocalizedString("proxycheck.io 凭据不可读取，请检查本机 IP 归属地凭据文件。", comment: ""), status: .failed) }
         var primaryResult: IPLocationResult?
         if let primary {
             let result = try await proxycheck.locate(ip: address.value, token: primary)
@@ -57,7 +57,7 @@ public struct SystemIPLocationService: IPLocating, Sendable {
         try Task.checkCancellation()
         let secondary: String?
         do { secondary = try credentials.credential(for: .ipinfo) }
-        catch { return .init(text: "IPinfo Lite 凭据不可读取，请检查本机 IP 归属地凭据文件。", status: .failed) }
+        catch { return .init(text: NSLocalizedString("IPinfo Lite 凭据不可读取，请检查本机 IP 归属地凭据文件。", comment: ""), status: .failed) }
         if let secondary {
             let result = try await ipinfo.locate(ip: address.value, token: secondary)
             if result.status == .available || primaryResult == nil { return result }
@@ -134,7 +134,7 @@ private actor AccountLocationService {
         components.host = provider == .proxycheck ? "proxycheck.io" : "api.ipinfo.io"
         components.path = provider == .proxycheck ? "/v3/\(ip)" : "/lite/\(ip)"
         if provider == .proxycheck { components.queryItems = [.init(name: "key", value: token), .init(name: "tag", value: "0")] }
-        guard let url = components.url else { return .init(text: "归属地请求地址无效", status: .failed) }
+        guard let url = components.url else { return .init(text: NSLocalizedString("归属地请求地址无效", comment: ""), status: .failed) }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if provider == .ipinfo { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
@@ -153,7 +153,7 @@ private actor AccountLocationService {
             let quotaReached = ["rate limit", "rate_limit", "quota", "daily limit", "query limit", "request limit", "limit exceeded", "exhausted", "too many requests"].contains(where: rawError.contains)
             let limited = response.status == 429 || (rejected && (quotaReached || (!credentialRejected && !invalidKey && rawError.contains("blocked"))))
             if limited {
-                let text = "\(provider.displayName) 已限流，请稍后重试"
+                let text = String(format: NSLocalizedString("%1$@ 已限流，请稍后重试", comment: ""), "\(provider.displayName)")
                 let created = now()
                 limits[scope] = Limit(created: created, until: created.addingTimeInterval(max(60, min(response.retryAfter ?? 3_600, 86_400))), text: text)
                 limits = limits.filter { now() < min($0.value.until, $0.value.created.addingTimeInterval(86_400)) }
@@ -161,11 +161,11 @@ private actor AccountLocationService {
                 return .init(text: text, status: .rateLimited)
             }
             if credentialRejected || (rejected && invalidKey) {
-                let detail = credentialRejected ? "拒绝请求（HTTP \(response.status)）" : "未接受此凭据"
-                return .init(text: "\(provider.displayName) \(detail)，请在「设置 → IP 归属地」检查该服务的密钥和权限。", status: .failed)
+                let detail = credentialRejected ? String(format: NSLocalizedString("拒绝请求（HTTP %1$@）", comment: ""), "\(response.status)") : NSLocalizedString("未接受此凭据", comment: "")
+                return .init(text: String(format: NSLocalizedString("%1$@ %2$@，请在「设置 → IP 归属地」检查该服务的密钥和权限。", comment: ""), "\(provider.displayName)", "\(detail)"), status: .failed)
             }
             guard (200..<300).contains(response.status) else {
-                return .init(text: "\(provider.displayName) 请求失败（HTTP \(response.status)）", status: .failed)
+                return .init(text: String(format: NSLocalizedString("%1$@ 请求失败（HTTP %2$@）", comment: ""), "\(provider.displayName)", "\(response.status)"), status: .failed)
             }
             guard let body else { return invalidResponse() }
             let fields: [String?]
@@ -186,7 +186,7 @@ private actor AccountLocationService {
         } catch {
             try Task.checkCancellation()
             // URL errors can include the authenticated URL. Never surface raw errors or URLs.
-            let detail = (error as? URLError)?.code == .timedOut ? "查询超时" : "查询失败"
+            let detail = (error as? URLError)?.code == .timedOut ? NSLocalizedString("查询超时", comment: "") : NSLocalizedString("查询失败", comment: "")
             return .init(text: "\(provider.displayName) \(detail)", status: .failed)
         }
     }
@@ -195,7 +195,7 @@ private actor AccountLocationService {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
-    private func invalidResponse() -> IPLocationResult { .init(text: "\(provider.displayName) 未返回有效归属地", status: .failed) }
+    private func invalidResponse() -> IPLocationResult { .init(text: String(format: NSLocalizedString("%1$@ 未返回有效归属地", comment: ""), "\(provider.displayName)"), status: .failed) }
     private func complete(key: String, id: UUID, result: Result<IPLocationResult, Error>) {
         guard let flight = flights[key], flight.id == id else { return }
         flights[key] = nil

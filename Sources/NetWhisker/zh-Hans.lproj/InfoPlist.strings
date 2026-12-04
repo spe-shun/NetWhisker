@@ -1,0 +1,2 @@
+"NSLocationUsageDescription" = "巡网猫使用定位权限来显示当前 Wi-Fi 的网络名称（SSID）和接入点地址（BSSID）。";
+"NSLocationWhenInUseUsageDescription" = "巡网猫使用定位权限来显示当前 Wi-Fi 的网络名称（SSID）和接入点地址（BSSID）。";

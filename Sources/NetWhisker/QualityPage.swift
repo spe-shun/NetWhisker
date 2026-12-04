@@ -46,8 +46,8 @@ struct QualityPage: View {
             HStack(spacing: 12) {
                 NetworkEmblem(symbol: "timer")
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("定时检测").font(.headline)
-                    Text("间隔 \(intervalText(dashboard.qualityIntervalSeconds)) · 超时 \(dashboard.qualityTimeoutSeconds) 秒 · 同时 \(dashboard.qualityConcurrency) 个")
+                    Text(NSLocalizedString("定时检测", comment: "")).font(.headline)
+                    Text(String(format: NSLocalizedString("间隔 %1$@ · 超时 %2$@ 秒 · 同时 %3$@ 个", comment: ""), "\(intervalText(dashboard.qualityIntervalSeconds))", "\(dashboard.qualityTimeoutSeconds)", "\(dashboard.qualityConcurrency)"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 4)
@@ -58,22 +58,22 @@ struct QualityPage: View {
                         .frame(width: 24, height: 26).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).foregroundStyle(WhiskerPalette.accent)
-                .accessibilityLabel(showsSettings ? "收起检测设置" : "展开检测设置")
-                .accessibilityIdentifier("quality-settings").help("调整检测间隔、超时和并发数")
-                Toggle("定时检测", isOn: $dashboard.qualityEnabled)
+                .accessibilityLabel(showsSettings ? NSLocalizedString("收起检测设置", comment: "") : NSLocalizedString("展开检测设置", comment: ""))
+                .accessibilityIdentifier("quality-settings").help(NSLocalizedString("调整检测间隔、超时和并发数", comment: ""))
+                Toggle(NSLocalizedString("定时检测", comment: ""), isOn: $dashboard.qualityEnabled)
                     .labelsHidden().toggleStyle(.switch)
                     .disabled(dashboard.qualityTargets.isEmpty)
                     .accessibilityIdentifier("quality-toggle")
-                    .help(dashboard.qualityTargets.isEmpty ? "添加网址后可开启定时检测" : "定时向每个网址发出 HTTPS HEAD 请求")
+                    .help(dashboard.qualityTargets.isEmpty ? NSLocalizedString("添加网址后可开启定时检测", comment: "") : NSLocalizedString("定时向每个网址发出 HTTPS HEAD 请求", comment: ""))
             }
             if showsSettings {
                 Divider()
-                QuerySettingPicker(title: "检测间隔", id: "quality-interval", options: NetworkDashboardModel.qualityIntervalOptions,
+                QuerySettingPicker(title: NSLocalizedString("检测间隔", comment: ""), id: "quality-interval", options: NetworkDashboardModel.qualityIntervalOptions,
                               selection: $dashboard.qualityIntervalSeconds, format: intervalText)
-                QuerySettingPicker(title: "请求超时", id: "quality-timeout", options: NetworkDashboardModel.qualityTimeoutOptions,
-                              selection: $dashboard.qualityTimeoutSeconds) { "\($0) 秒" }
-                QuerySettingPicker(title: "同时检测数", id: "quality-concurrency", options: NetworkDashboardModel.qualityConcurrencyOptions,
-                              selection: $dashboard.qualityConcurrency) { "\($0) 个" }
+                QuerySettingPicker(title: NSLocalizedString("请求超时", comment: ""), id: "quality-timeout", options: NetworkDashboardModel.qualityTimeoutOptions,
+                              selection: $dashboard.qualityTimeoutSeconds) { String(format: NSLocalizedString("%1$@ 秒", comment: ""), "\($0)") }
+                QuerySettingPicker(title: NSLocalizedString("同时检测数", comment: ""), id: "quality-concurrency", options: NetworkDashboardModel.qualityConcurrencyOptions,
+                              selection: $dashboard.qualityConcurrency) { String(format: NSLocalizedString("%1$@ 个", comment: ""), "\($0)") }
             }
         }
         .controlSize(.small).tint(WhiskerPalette.accent)
@@ -82,22 +82,22 @@ struct QualityPage: View {
     }
 
     private func intervalText(_ seconds: Int) -> String {
-        seconds.isMultiple(of: 60) ? "\(seconds / 60) 分钟" : "\(seconds) 秒"
+        seconds.isMultiple(of: 60) ? String(format: NSLocalizedString("%1$@ 分钟", comment: ""), "\(seconds / 60)") : String(format: NSLocalizedString("%1$@ 秒", comment: ""), "\(seconds)")
     }
 
     private var targetList: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Label("检测网址", systemImage: "globe").font(.headline)
+                Label(NSLocalizedString("检测网址", comment: ""), systemImage: "globe").font(.headline)
                 Text(dashboard.qualityTargets.count.formatted())
                     .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                 Spacer(minLength: 4)
-                Button("添加网址", systemImage: "plus") {
+                Button(NSLocalizedString("添加网址", comment: ""), systemImage: "plus") {
                     draft = TargetDraft()
                 }
                 .buttonStyle(.glass).controlSize(.small).disabled(draft != nil)
                 .accessibilityIdentifier("quality-add")
-                Button("全部检测", systemImage: "arrow.clockwise", action: dashboard.checkAllQualityTargets)
+                Button(NSLocalizedString("全部检测", comment: ""), systemImage: "arrow.clockwise", action: dashboard.checkAllQualityTargets)
                     .buttonStyle(.glassProminent).controlSize(.small).tint(WhiskerPalette.accent)
                     .disabled(dashboard.qualityTargets.allSatisfy(\.isChecking))
                     .accessibilityIdentifier("quality-check-all")
@@ -121,7 +121,7 @@ struct QualityPage: View {
             }
             if dashboard.qualityTargets.isEmpty && draft == nil {
                 Divider()
-                Label("尚未添加检测网址", systemImage: "link")
+                Label(NSLocalizedString("尚未添加检测网址", comment: ""), systemImage: "link")
                     .font(.callout).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity).padding(.vertical, 34)
             }
@@ -138,7 +138,7 @@ struct QualityPage: View {
                         .foregroundStyle(WhiskerPalette.accent)
                         .frame(width: 28, height: 28)
                         .background(WhiskerPalette.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
-                    TextField("域名或 HTTPS 网址", text: Binding(get: { self.draft?.text ?? "" }, set: { text in
+                    TextField(NSLocalizedString("域名或 HTTPS 网址", comment: ""), text: Binding(get: { self.draft?.text ?? "" }, set: { text in
                         guard self.draft?.id == draft.id, self.draft?.text != text else { return }
                         self.draft?.text = text
                         self.draft?.error = nil
@@ -146,20 +146,20 @@ struct QualityPage: View {
                     .textFieldStyle(.roundedBorder).autocorrectionDisabled()
                     .focused($editorFocused).onSubmit(save)
                     .disabled(draft.confirmDeletion)
-                    .help("可输入域名或完整的 HTTPS 网址")
+                    .help(NSLocalizedString("可输入域名或完整的 HTTPS 网址", comment: ""))
                     .accessibilityIdentifier("quality-editor-field")
                     Button(action: save) {
                         Image(systemName: "checkmark").fontWeight(.semibold).frame(width: 17, height: 18)
                     }
                     .buttonStyle(.glassProminent).tint(WhiskerPalette.accent).controlSize(.small)
                     .disabled(draft.confirmDeletion || draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .accessibilityLabel("保存网址").accessibilityIdentifier("quality-editor-save").help("保存")
+                    .accessibilityLabel(NSLocalizedString("保存网址", comment: "")).accessibilityIdentifier("quality-editor-save").help(NSLocalizedString("保存", comment: ""))
                     Button(action: endEditing) {
                         Image(systemName: "xmark").frame(width: 24, height: 26).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).foregroundStyle(.secondary)
                     .keyboardShortcut(draft.confirmDeletion ? nil : .cancelAction)
-                    .accessibilityLabel("取消编辑").accessibilityIdentifier("quality-editor-cancel").help("取消")
+                    .accessibilityLabel(NSLocalizedString("取消编辑", comment: "")).accessibilityIdentifier("quality-editor-cancel").help(NSLocalizedString("取消", comment: ""))
                 }
                 if let error = draft.error {
                     Label(error, systemImage: "exclamationmark.circle")
@@ -169,19 +169,19 @@ struct QualityPage: View {
                 if let targetID = draft.targetID {
                     HStack(spacing: 8) {
                         if draft.confirmDeletion {
-                            Text("删除这个网址？")
+                            Text(NSLocalizedString("删除这个网址？", comment: ""))
                             Spacer(minLength: 0)
-                            Button("取消") {
+                            Button(NSLocalizedString("取消", comment: "")) {
                                 self.draft?.confirmDeletion = false
                                 editorFocused = true
                             }.keyboardShortcut(.cancelAction)
-                            Button("确认删除", role: .destructive) {
+                            Button(NSLocalizedString("确认删除", comment: ""), role: .destructive) {
                                 dashboard.removeQualityTarget(targetID)
                                 endEditing()
                             }.accessibilityIdentifier("quality-delete-confirm")
                         } else {
                             Spacer(minLength: 0)
-                            Button("删除网址", systemImage: "trash", role: .destructive) {
+                            Button(NSLocalizedString("删除网址", comment: ""), systemImage: "trash", role: .destructive) {
                                 editorFocused = false
                                 self.draft?.confirmDeletion = true
                             }.buttonStyle(.plain).foregroundStyle(.red).accessibilityIdentifier("quality-delete")
@@ -251,14 +251,14 @@ private struct QualityTargetRow: View {
                     HStack(spacing: 5) {
                         if target.isChecking {
                             ProgressView().controlSize(.mini)
-                            Text("检测中")
+                            Text(NSLocalizedString("检测中", comment: ""))
                         } else if let success = summary.lastSucceeded {
                             Image(systemName: success ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
                                 .foregroundStyle(success ? WhiskerPalette.accent : .orange)
                                 .accessibilityHidden(true)
-                            Text(success ? "最近成功" : "最近失败")
+                            Text(success ? NSLocalizedString("最近成功", comment: "") : NSLocalizedString("最近失败", comment: ""))
                         } else {
-                            Text("近 1 小时无样本")
+                            Text(NSLocalizedString("近 1 小时无样本", comment: ""))
                         }
                         if let date = summary.lastCheckedAt, !target.isChecking {
                             Text(date, format: .dateTime.hour().minute().second())
@@ -269,19 +269,19 @@ private struct QualityTargetRow: View {
                 Button(action: check) {
                     Image(systemName: "arrow.clockwise").frame(width: 24, height: 26).contentShape(Rectangle())
                 }.buttonStyle(.plain).foregroundStyle(WhiskerPalette.accent).disabled(target.isChecking)
-                    .accessibilityLabel("检测 \(address)").help("立即检测这个网址")
+                    .accessibilityLabel(String(format: NSLocalizedString("检测 %1$@", comment: ""), "\(address)")).help(NSLocalizedString("立即检测这个网址", comment: ""))
                     .accessibilityIdentifier("quality-check-" + target.id.uuidString)
                 Button(action: edit) {
                     Image(systemName: "pencil").frame(width: 24, height: 26).contentShape(Rectangle())
                 }.buttonStyle(.plain).foregroundStyle(.secondary).disabled(!canEdit)
-                    .accessibilityLabel("编辑 \(address)").help("编辑或删除网址")
+                    .accessibilityLabel(String(format: NSLocalizedString("编辑 %1$@", comment: ""), "\(address)")).help(NSLocalizedString("编辑或删除网址", comment: ""))
                     .accessibilityIdentifier("quality-edit-" + target.id.uuidString)
             }
             if summary.attempts > 0 {
                 HStack(spacing: 14) {
-                    metric("1 小时成功率", summary.successRate?.formatted(.percent.precision(.fractionLength(0...1))) ?? "—")
-                    metric("最近耗时", summary.lastLatencyMilliseconds.map { $0.formatted(.number.precision(.fractionLength(0))) + " ms" } ?? "—")
-                    metric("成功 / 总次数", "\(summary.successes) / \(summary.attempts)")
+                    metric(NSLocalizedString("1 小时成功率", comment: ""), summary.successRate?.formatted(.percent.precision(.fractionLength(0...1))) ?? "—")
+                    metric(NSLocalizedString("最近耗时", comment: ""), summary.lastLatencyMilliseconds.map { $0.formatted(.number.precision(.fractionLength(0))) + " ms" } ?? "—")
+                    metric(NSLocalizedString("成功 / 总次数", comment: ""), "\(summary.successes) / \(summary.attempts)")
                 }
                 .padding(.leading, 36)
             }

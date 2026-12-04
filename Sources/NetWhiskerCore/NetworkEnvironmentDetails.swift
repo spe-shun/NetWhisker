@@ -66,24 +66,24 @@ extension NWPath {
     var environmentGroup: EnvironmentGroup {
         let connection: String
         switch status {
-        case .satisfied: connection = "路径可用"
-        case .requiresConnection: connection = "等待连接"
-        case .unsatisfied: connection = "路径不可用"
-        @unknown default: connection = "状态未知"
+        case .satisfied: connection = NSLocalizedString("路径可用", comment: "")
+        case .requiresConnection: connection = NSLocalizedString("等待连接", comment: "")
+        case .unsatisfied: connection = NSLocalizedString("路径不可用", comment: "")
+        @unknown default: connection = NSLocalizedString("状态未知", comment: "")
         }
-        var fields = [EnvironmentField("连接状态", connection)]
+        var fields = [EnvironmentField(NSLocalizedString("连接状态", comment: ""), connection)]
         let types: [(NWInterface.InterfaceType, String)] = [
-            (.wifi, "Wi-Fi"), (.wiredEthernet, "以太网"), (.cellular, "蜂窝网络"),
-            (.loopback, "回环"), (.other, "其他")
+            (.wifi, "Wi-Fi"), (.wiredEthernet, NSLocalizedString("以太网", comment: "")), (.cellular, NSLocalizedString("蜂窝网络", comment: "")),
+            (.loopback, NSLocalizedString("回环", comment: "")), (.other, NSLocalizedString("其他", comment: ""))
         ]
         let inUse = types.compactMap { usesInterfaceType($0.0) ? $0.1 : nil }
-        if !inUse.isEmpty { fields.append(.init("路径使用的接口类型", inUse.joined(separator: "、"))) }
+        if !inUse.isEmpty { fields.append(.init(NSLocalizedString("路径使用的接口类型", comment: ""), inUse.joined(separator: "、"))) }
         let protocols = [(supportsIPv4, "IPv4"), (supportsIPv6, "IPv6"), (supportsDNS, "DNS")]
             .compactMap { $0.0 ? $0.1 : nil }
-        if !protocols.isEmpty { fields.append(.init("路径支持", protocols.joined(separator: "、"))) }
-        fields.append(.init("高成本网络", isExpensive ? "是" : "否"))
-        fields.append(.init("低数据模式", isConstrained ? "开启" : "关闭"))
-        return EnvironmentGroup(id: "system.path", title: "系统网络路径", symbol: "point.3.connected.trianglepath.dotted",
+        if !protocols.isEmpty { fields.append(.init(NSLocalizedString("路径支持", comment: ""), protocols.joined(separator: "、"))) }
+        fields.append(.init(NSLocalizedString("高成本网络", comment: ""), isExpensive ? NSLocalizedString("是", comment: "") : NSLocalizedString("否", comment: "")))
+        fields.append(.init(NSLocalizedString("低数据模式", comment: ""), isConstrained ? NSLocalizedString("开启", comment: "") : NSLocalizedString("关闭", comment: "")))
+        return EnvironmentGroup(id: "system.path", title: NSLocalizedString("系统网络路径", comment: ""), symbol: "point.3.connected.trianglepath.dotted",
                                 summary: connection, fields: fields)
     }
 }

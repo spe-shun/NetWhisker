@@ -11,11 +11,11 @@ enum LocalNetworkReport {
         case .resolvers:
             process.executableURL = URL(fileURLWithPath: "/usr/sbin/scutil")
             process.arguments = ["--dns"]
-            title = "系统 DNS"
+            title = NSLocalizedString("系统 DNS", comment: "")
         case .routes:
             process.executableURL = URL(fileURLWithPath: "/usr/sbin/netstat")
             process.arguments = ["-rn", "-W"]
-            title = "路由表"
+            title = NSLocalizedString("路由表", comment: "")
         }
         process.environment = ["LC_ALL": "C", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
         let pipe = Pipe()
@@ -28,7 +28,7 @@ enum LocalNetworkReport {
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {
-            let message = "读取\(title)失败或超时（\(process.terminationStatus)）。"
+            let message = String(format: NSLocalizedString("读取%1$@失败或超时（%2$@）。", comment: ""), "\(title)", "\(process.terminationStatus)")
             if self == .resolvers { throw DNSConfigurationError.failure(message) }
             throw QueryFailure(message)
         }

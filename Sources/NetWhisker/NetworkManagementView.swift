@@ -13,14 +13,14 @@ enum ManagementPage: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .overview: "监控概览"
-        case .environment: "网络环境"
-        case .traffic: "实时网速"
-        case .quality: "目标可用性"
-        case .dns: "DNS 工具"
-        case .dnsSettings: "DNS 配置"
-        case .modules: "模块管理"
-        case .settings: "通用设置"
+        case .overview: NSLocalizedString("监控概览", comment: "")
+        case .environment: NSLocalizedString("网络环境", comment: "")
+        case .traffic: NSLocalizedString("实时网速", comment: "")
+        case .quality: NSLocalizedString("目标可用性", comment: "")
+        case .dns: NSLocalizedString("DNS 工具", comment: "")
+        case .dnsSettings: NSLocalizedString("DNS 配置", comment: "")
+        case .modules: NSLocalizedString("模块管理", comment: "")
+        case .settings: NSLocalizedString("通用设置", comment: "")
         }
     }
 
@@ -78,18 +78,18 @@ struct NetworkManagementView: View {
                 WhiskerBadge(size: 28)
                 Text("NetWhisker").font(.system(size: 16, weight: .semibold, design: .rounded))
             }
-            .accessibilityLabel("NetWhisker 巡网猫")
+            .accessibilityLabel(NSLocalizedString("NetWhisker 巡网猫", comment: ""))
             .selectionDisabled()
             .padding(.vertical, 5)
-            Section("监控") {
+            Section(NSLocalizedString("监控", comment: "")) {
                 ForEach([ManagementPage.overview, .traffic, .environment]) { sidebarItem($0) }
             }
-            Section("工具") {
+            Section(NSLocalizedString("工具", comment: "")) {
                 sidebarItem(.quality)
                 sidebarItem(.dns)
                 sidebarItem(.dnsSettings)
             }
-            Section("设置") {
+            Section(NSLocalizedString("设置", comment: "")) {
                 sidebarItem(.modules)
                 sidebarItem(.settings)
             }
@@ -101,21 +101,21 @@ struct NetworkManagementView: View {
     @ViewBuilder private var toolbarAction: some View {
         switch navigation.selection {
         case .overview:
-            Button("管理模块", systemImage: "slider.horizontal.3") { navigation.selection = .modules }
-                .help("管理网络模块")
+            Button(NSLocalizedString("管理模块", comment: ""), systemImage: "slider.horizontal.3") { navigation.selection = .modules }
+                .help(NSLocalizedString("管理网络模块", comment: ""))
         case .environment where dashboard.environmentEnabled:
-            Button("刷新网络环境", systemImage: "arrow.clockwise") { dashboard.refreshEnvironment() }
+            Button(NSLocalizedString("刷新网络环境", comment: ""), systemImage: "arrow.clockwise") { dashboard.refreshEnvironment() }
                 .disabled(dashboard.environmentInspector.isLoading)
-                .help("重新读取本机网络环境").accessibilityIdentifier("environment-refresh")
+                .help(NSLocalizedString("重新读取本机网络环境", comment: "")).accessibilityIdentifier("environment-refresh")
         case .dns:
-            Button("IP 归属地设置", systemImage: "key") { navigation.selection = .settings }
-                .help("配置 IP 归属地账号").accessibilityIdentifier("location-settings")
+            Button(NSLocalizedString("IP 归属地设置", comment: ""), systemImage: "key") { navigation.selection = .settings }
+                .help(NSLocalizedString("配置 IP 归属地账号", comment: "")).accessibilityIdentifier("location-settings")
         case .dnsSettings where model.dnsEnabled:
-            Button("刷新配置", systemImage: "arrow.clockwise") {
+            Button(NSLocalizedString("刷新配置", comment: ""), systemImage: "arrow.clockwise") {
                 Task { await model.refreshConfiguration() }
             }
             .disabled(model.isLoadingConfiguration || model.isWriting)
-            .help("重新读取网络服务的 DNS 配置")
+            .help(NSLocalizedString("重新读取网络服务的 DNS 配置", comment: ""))
         default:
             EmptyView()
         }
@@ -160,9 +160,9 @@ struct NetworkManagementView: View {
 
     private func disabledPage(_ page: ManagementPage, enable: @escaping () -> Void) -> some View {
         ContentUnavailableView {
-            Label("\(page.title)已关闭", systemImage: page.symbol)
+            Label(String(format: NSLocalizedString("%1$@已关闭", comment: ""), "\(page.title)"), systemImage: page.symbol)
         } actions: {
-            Button("启用\(page.title)", action: enable).buttonStyle(.borderedProminent)
+            Button(String(format: NSLocalizedString("启用%1$@", comment: ""), "\(page.title)"), action: enable).buttonStyle(.borderedProminent)
         }
     }
 
@@ -182,9 +182,9 @@ struct NetworkManagementView: View {
                 Picker(selection: $dashboard.trafficMode) { TrafficModeOptions() } label: { moduleLabel(.traffic) }
                 LabeledContent {
                     if dashboard.qualityTargets.isEmpty {
-                        Button("添加网址…") { navigation.selection = .quality }
+                        Button(NSLocalizedString("添加网址…", comment: "")) { navigation.selection = .quality }
                     } else {
-                        Toggle("启用连接质量", isOn: $dashboard.qualityEnabled).labelsHidden()
+                        Toggle(NSLocalizedString("启用连接质量", comment: ""), isOn: $dashboard.qualityEnabled).labelsHidden()
                     }
                 } label: { moduleLabel(.quality) }
                 Toggle(isOn: $model.dnsEnabled) { moduleLabel(.dns) }.disabled(model.isWriting)
@@ -236,7 +236,7 @@ private struct OverviewView: View {
     private var trafficCard: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Label("流速趋势", systemImage: "chart.xyaxis.line").font(.headline)
+                Label(NSLocalizedString("流速趋势", comment: ""), systemImage: "chart.xyaxis.line").font(.headline)
                 Spacer()
                 if let name = dashboard.traffic?.interfaceName {
                     Label(name, systemImage: "cable.connector").font(.caption.monospaced()).foregroundStyle(.secondary)
@@ -244,7 +244,7 @@ private struct OverviewView: View {
                 detailButton(.traffic)
             }
             if dashboard.trafficMode == .off {
-                statusLabel("网速采集已关闭", symbol: "pause.circle").frame(minHeight: 110)
+                statusLabel(NSLocalizedString("网速采集已关闭", comment: ""), symbol: "pause.circle").frame(minHeight: 110)
             } else {
                 HStack(spacing: 16) {
                     RateMetric(direction: .download, value: dashboard.traffic?.downloadBytesPerSecond)
@@ -254,7 +254,7 @@ private struct OverviewView: View {
                     TrafficHistoryChart(history: dashboard.trafficHistory, shadeDownload: true)
                         .frame(height: 121)
                 } else {
-                    statusLabel("等待网速样本", symbol: "clock").frame(height: 84)
+                    statusLabel(NSLocalizedString("等待网速样本", comment: ""), symbol: "clock").frame(height: 84)
                 }
             }
         }
@@ -265,22 +265,22 @@ private struct OverviewView: View {
     private var pathCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label("当前网络路径", systemImage: "point.topleft.down.to.point.bottomright.curvepath").font(.headline)
+                Label(NSLocalizedString("当前网络路径", comment: ""), systemImage: "point.topleft.down.to.point.bottomright.curvepath").font(.headline)
                 Spacer(minLength: 0)
                 detailButton(.environment)
             }
             if !dashboard.environmentEnabled {
-                statusLabel("网络环境已关闭", symbol: "pause.circle")
+                statusLabel(NSLocalizedString("网络环境已关闭", comment: ""), symbol: "pause.circle")
             } else if let environment = dashboard.environment {
                 if let interface = environment.interfaceName {
                     VStack(alignment: .leading, spacing: 0) {
-                        pathNode(icon: "laptopcomputer", name: environment.serviceName ?? "本机",
+                        pathNode(icon: "laptopcomputer", name: environment.serviceName ?? NSLocalizedString("本机", comment: ""),
                                  value: [interface, environment.addresses.first].compactMap { $0 }.joined(separator: " · "))
                         Rectangle().fill(.quaternary).frame(width: 1, height: 10).padding(.leading, 13)
-                        pathNode(icon: "network", name: "默认网关", value: environment.gateways.first ?? "无网关地址")
+                        pathNode(icon: "network", name: NSLocalizedString("默认网关", comment: ""), value: environment.gateways.first ?? NSLocalizedString("无网关地址", comment: ""))
                     }
-                } else { statusLabel("无活动网络接口", symbol: "network.slash") }
-            } else { statusLabel("正在读取网络", symbol: "clock") }
+                } else { statusLabel(NSLocalizedString("无活动网络接口", comment: ""), symbol: "network.slash") }
+            } else { statusLabel(NSLocalizedString("正在读取网络", comment: ""), symbol: "clock") }
             Spacer(minLength: 0)
         }
         .padding(16).frame(maxWidth: .infinity, minHeight: 160, alignment: .topLeading)
@@ -303,26 +303,26 @@ private struct OverviewView: View {
     private var qualityCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("目标可用性", systemImage: "waveform.path.ecg").font(.headline)
+                Label(NSLocalizedString("目标可用性", comment: ""), systemImage: "waveform.path.ecg").font(.headline)
                 Spacer(minLength: 0)
                 detailButton(.quality)
             }
-            Text("\(dashboard.qualityTargets.count) 个网址")
+            Text(String(format: NSLocalizedString("%1$@ 个网址", comment: ""), "\(dashboard.qualityTargets.count)"))
                 .font(.callout).foregroundStyle(.secondary)
             if let rate = dashboard.quality.successRate {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(rate.formatted(.percent.precision(.fractionLength(0...1))))
                         .font(.system(size: 27, weight: .semibold, design: .rounded)).monospacedDigit()
-                    Text("成功率").font(.caption).foregroundStyle(.secondary)
+                    Text(NSLocalizedString("成功率", comment: "")).font(.caption).foregroundStyle(.secondary)
                 }
                 ProgressView(value: rate).progressViewStyle(.linear).tint(.teal)
-                Text("近 1 小时 · \(dashboard.quality.successes)/\(dashboard.quality.attempts) 次成功")
+                Text(String(format: NSLocalizedString("近 1 小时 · %1$@/%2$@ 次成功", comment: ""), "\(dashboard.quality.successes)", "\(dashboard.quality.attempts)"))
                     .font(.caption).foregroundStyle(.secondary)
             } else if dashboard.qualityEnabled {
-                statusLabel("等待检测样本", symbol: "clock")
+                statusLabel(NSLocalizedString("等待检测样本", comment: ""), symbol: "clock")
             } else {
-                statusLabel("定时检测已关闭", symbol: "pause.circle")
-                Button(dashboard.qualityTargets.isEmpty ? "添加网址…" : "管理网址") { navigation.selection = .quality }
+                statusLabel(NSLocalizedString("定时检测已关闭", comment: ""), symbol: "pause.circle")
+                Button(dashboard.qualityTargets.isEmpty ? NSLocalizedString("添加网址…", comment: "") : NSLocalizedString("管理网址", comment: "")) { navigation.selection = .quality }
                     .controlSize(.small)
             }
             Spacer(minLength: 0)
@@ -334,7 +334,7 @@ private struct OverviewView: View {
     private func detailButton(_ page: ManagementPage) -> some View {
         Button { navigation.selection = page } label: {
             Image(systemName: "chevron.forward").font(.caption.bold()).frame(width: 21, height: 21)
-        }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("查看" + page.title).help("查看" + page.title)
+        }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(NSLocalizedString("查看", comment: "") + page.title).help(NSLocalizedString("查看", comment: "") + page.title)
     }
 
     private func statusLabel(_ text: String, symbol: String) -> some View {
@@ -355,7 +355,7 @@ private struct RateMetric: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Label(direction.rawValue, systemImage: direction.symbol)
+            Label(NSLocalizedString(direction.rawValue, comment: ""), systemImage: direction.symbol)
                 .foregroundStyle(direction.tint).font(.callout.weight(.medium))
             Text(value.map { MenuRate.format($0) } ?? "—")
                 .font(.system(size: 29, weight: .semibold, design: .rounded))
@@ -367,9 +367,9 @@ private struct RateMetric: View {
 
 private struct TrafficModeOptions: View {
     var body: some View {
-        Text("关闭").tag(TrafficSamplingMode.off)
-        Text("仅窗口可见时").tag(TrafficSamplingMode.whileVisible)
-        Text("持续采集").tag(TrafficSamplingMode.always)
+        Text(NSLocalizedString("关闭", comment: "")).tag(TrafficSamplingMode.off)
+        Text(NSLocalizedString("仅窗口可见时", comment: "")).tag(TrafficSamplingMode.whileVisible)
+        Text(NSLocalizedString("持续采集", comment: "")).tag(TrafficSamplingMode.always)
     }
 }
 
@@ -387,22 +387,22 @@ private struct TrafficPage: View {
                     TrafficHistoryChart(history: dashboard.trafficHistory, shadeDownload: true)
                         .frame(height: 150).padding(.vertical, 10)
                 } else {
-                    Text("等待网速样本").font(.callout).foregroundStyle(.secondary)
+                    Text(NSLocalizedString("等待网速样本", comment: "")).font(.callout).foregroundStyle(.secondary)
                 }
             }
             if let first = dashboard.trafficHistory.first, let last = dashboard.trafficHistory.last {
-                Section("当前采样窗口") {
-                    FactRow("时段", value: first.sampledAt.formatted(date: .omitted, time: .standard) + " – " + last.sampledAt.formatted(date: .omitted, time: .standard))
+                Section(NSLocalizedString("当前采样窗口", comment: "")) {
+                    FactRow(NSLocalizedString("时段", comment: ""), value: first.sampledAt.formatted(date: .omitted, time: .standard) + " – " + last.sampledAt.formatted(date: .omitted, time: .standard))
                     if let peakDown = dashboard.trafficHistory.map(\.downloadBytesPerSecond).max(),
                        let peakUp = dashboard.trafficHistory.map(\.uploadBytesPerSecond).max() {
-                        FactRow("下载峰值", value: MenuRate.format(peakDown))
-                        FactRow("上传峰值", value: MenuRate.format(peakUp))
+                        FactRow(NSLocalizedString("下载峰值", comment: ""), value: MenuRate.format(peakDown))
+                        FactRow(NSLocalizedString("上传峰值", comment: ""), value: MenuRate.format(peakUp))
                     }
                 }
             }
             Section {
-                FactRow("采样接口", value: dashboard.traffic?.interfaceName ?? "—")
-                Picker("采集方式", selection: $dashboard.trafficMode) { TrafficModeOptions() }
+                FactRow(NSLocalizedString("采样接口", comment: ""), value: dashboard.traffic?.interfaceName ?? "—")
+                Picker(NSLocalizedString("采集方式", comment: ""), selection: $dashboard.trafficMode) { TrafficModeOptions() }
             }
         }.formStyle(.grouped)
     }
@@ -428,7 +428,7 @@ struct TrafficHistoryChart: View {
                         let minutes = Int((end.timeIntervalSince(date) / 60).rounded())
                         let anchor: UnitPoint = date == start ? .topLeading : date == end ? .topTrailing : .top
                         AxisValueLabel(anchor: anchor) {
-                            Text(minutes == 0 ? "现在" : "\(minutes) 分钟前")
+                            Text(minutes == 0 ? NSLocalizedString("现在", comment: "") : String(format: NSLocalizedString("%1$@ 分钟前", comment: ""), "\(minutes)"))
                         }
                     }
                 }
@@ -444,12 +444,12 @@ struct TrafficHistoryPlot: View {
     var body: some View {
         Chart(history, id: \.sampledAt) { sample in
             if shadeDownload {
-                AreaMark(x: .value("时间", sample.sampledAt), y: .value("下载", sample.downloadBytesPerSecond))
+                AreaMark(x: .value(NSLocalizedString("时间", comment: ""), sample.sampledAt), y: .value(NSLocalizedString("下载", comment: ""), sample.downloadBytesPerSecond))
                     .foregroundStyle(LinearGradient(colors: [WhiskerPalette.accent.opacity(0.20), .clear], startPoint: .top, endPoint: .bottom))
                     .accessibilityHidden(true)
             }
             ForEach(TransferDirection.allCases, id: \.self) { direction in
-                LineMark(x: .value("时间", sample.sampledAt), y: .value("字节/秒", direction == .download ? sample.downloadBytesPerSecond : sample.uploadBytesPerSecond), series: .value("方向", direction.rawValue))
+                LineMark(x: .value(NSLocalizedString("时间", comment: ""), sample.sampledAt), y: .value(NSLocalizedString("字节/秒", comment: ""), direction == .download ? sample.downloadBytesPerSecond : sample.uploadBytesPerSecond), series: .value(NSLocalizedString("方向", comment: ""), NSLocalizedString(direction.rawValue, comment: "")))
                     .foregroundStyle(direction.tint)
                     .lineStyle(StrokeStyle(lineWidth: 2, dash: direction == .upload ? [5, 3] : []))
             }

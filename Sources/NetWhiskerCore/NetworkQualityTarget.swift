@@ -24,9 +24,9 @@ public enum NetworkQualityTargetError: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .invalidURL: "请输入完整域名或有效的 HTTPS 网址，移除网址中的账号、密码或片段。"
-        case .duplicateURL: "这个网址已在检测列表中。"
-        case .missingTarget: "此检测目标已被移除。"
+        case .invalidURL: NSLocalizedString("请输入完整域名或有效的 HTTPS 网址，移除网址中的账号、密码或片段。", comment: "")
+        case .duplicateURL: NSLocalizedString("这个网址已在检测列表中。", comment: "")
+        case .missingTarget: NSLocalizedString("此检测目标已被移除。", comment: "")
         }
     }
 }

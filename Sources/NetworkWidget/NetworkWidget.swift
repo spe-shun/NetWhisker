@@ -4,6 +4,8 @@ import WidgetKit
 private struct NetworkEntry: TimelineEntry {
     let date: Date
     let snapshot: NetworkWidgetSnapshot?
+    var language = CFPreferencesCopyAppValue(NetworkWidgetSnapshot.languageKey as CFString,
+                                              NetworkWidgetSnapshot.domain as CFString) as? String
 }
 
 private struct NetworkProvider: TimelineProvider {
@@ -63,6 +65,13 @@ private struct NetworkWidgetContent: View {
         ink(colorScheme == .dark ? Color(red: 0.663, green: 0.957, blue: 0.784) : Color(red: 0.075, green: 0.360, blue: 0.300))
     }
 
+    private func translated(_ key: String) -> String {
+        guard let language = entry.language,
+              let url = Bundle.main.url(forResource: language, withExtension: "lproj"),
+              let bundle = Bundle(url: url) else { return NSLocalizedString(key, comment: "") }
+        return bundle.localizedString(forKey: key, value: nil, table: nil)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: small ? 5 : 9) {
             header
@@ -84,13 +93,13 @@ private struct NetworkWidgetContent: View {
                     }
                 }
                 if !snapshot.environmentEnabled && !snapshot.trafficEnabled && !snapshot.showsQuality {
-                    Text("监控模块已关闭").font(.callout).foregroundStyle(.secondary)
+                    Text(translated("监控模块已关闭")).font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
                 if small { updatedTime(snapshot) }
             } else {
                 Spacer(minLength: 0)
-                Text("打开应用以查看网络").font(.callout).foregroundStyle(.secondary)
+                Text(translated("打开应用以查看网络")).font(.callout).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
             }
         }
@@ -104,7 +113,7 @@ private struct NetworkWidgetContent: View {
             WhiskerMark().fill(accent)
                 .frame(width: small ? 19 : 23, height: small ? 19 : 23)
                 .widgetAccentable().accessibilityHidden(true)
-            Text(verbatim: environment ?? "巡网猫")
+            Text(verbatim: environment ?? translated("巡网猫"))
                 .font(.system(size: small ? 13 : 15, weight: .semibold))
                 .lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 0)
@@ -116,7 +125,7 @@ private struct NetworkWidgetContent: View {
         let historical = isStale(snapshot.updatedAt, after: snapshot.snapshotFreshness)
         return HStack(spacing: 3) {
             Image(systemName: historical ? "clock.arrow.circlepath" : "clock")
-            Text(historical ? "历史快照" : "快照")
+            Text(historical ? translated("历史快照") : translated("快照"))
             if historical {
                 Text(snapshot.updatedAt, format: .dateTime.month().day().hour().minute())
             } else {
@@ -131,7 +140,7 @@ private struct NetworkWidgetContent: View {
     @ViewBuilder private func traffic(_ snapshot: NetworkWidgetSnapshot, stacked: Bool) -> some View {
         if let date = snapshot.sampledAt, let up = snapshot.uploadBytesPerSecond, let down = snapshot.downloadBytesPerSecond,
            up.isFinite, down.isFinite, up >= 0, down >= 0 {
-            if isStale(date) { sampleState("网速样本已过期", symbol: "clock") }
+            if isStale(date) { sampleState(translated("网速样本已过期"), symbol: "clock") }
             else if stacked {
                 VStack(alignment: .leading, spacing: small ? 3 : 7) {
                     metric(down, download: true, stacked: stacked)
@@ -144,7 +153,7 @@ private struct NetworkWidgetContent: View {
                     metric(up, download: false, stacked: stacked)
                 }.fixedSize(horizontal: false, vertical: true)
             }
-        } else { sampleState("等待网速采样", symbol: "arrow.up.arrow.down") }
+        } else { sampleState(translated("等待网速采样"), symbol: "arrow.up.arrow.down") }
     }
 
     private func metric(_ value: Double, download: Bool, stacked: Bool) -> some View {
@@ -156,7 +165,7 @@ private struct NetworkWidgetContent: View {
             HStack(spacing: 4) {
                 Image(systemName: download ? "arrow.down.left" : "arrow.up.right")
                     .fontWeight(.bold)
-                if !small { Text(download ? "下载" : "上传") }
+                if !small { Text(download ? translated("下载") : translated("上传")) }
             }.font(.caption.weight(.medium)).foregroundStyle(tint).widgetAccentable()
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(verbatim: number)
@@ -168,19 +177,19 @@ private struct NetworkWidgetContent: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(download ? "下载" : "上传") \(number) \(unit)")
+        .accessibilityLabel("\(download ? translated("下载") : translated("上传")) \(number) \(unit)")
     }
 
     @ViewBuilder private func quality(_ snapshot: NetworkWidgetSnapshot) -> some View {
         if let date = snapshot.qualitySampledAt, let successes = snapshot.successfulProbes,
            let count = snapshot.completedProbes, count > 0, (0...count).contains(successes) {
-            if isStale(date, after: snapshot.qualityFreshness) { sampleState("探测样本已过期", symbol: "clock") }
+            if isStale(date, after: snapshot.qualityFreshness) { sampleState(translated("探测样本已过期"), symbol: "clock") }
             else {
                 let fraction = Double(successes) / Double(count)
                 let percent = fraction.formatted(.percent.precision(.fractionLength(0)))
                 if small {
                     HStack {
-                        Text("1 小时成功率").font(.caption2)
+                        Text(translated("1 小时成功率")).font(.caption2)
                         Spacer(minLength: 2)
                         Text(verbatim: percent).font(.system(.subheadline, design: .rounded, weight: .semibold)).monospacedDigit()
                     }
@@ -196,12 +205,12 @@ private struct NetworkWidgetContent: View {
                         }.frame(width: 30, height: 30).padding(2).accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(verbatim: percent).font(.system(size: 24, weight: .semibold, design: .rounded)).monospacedDigit()
-                            Text("1 小时成功率").font(.caption2).foregroundStyle(.secondary)
+                            Text(translated("1 小时成功率")).font(.caption2).foregroundStyle(.secondary)
                             HStack(spacing: 4) {
                                 if let targets = snapshot.qualityTargetCount, targets > 0 {
-                                    Text("\(targets) 个网址 ·")
+                                    Text(String(format: translated("%1$@ 个网址 ·"), "\(targets)"))
                                 }
-                                Text("\(successes)/\(count) 次")
+                                Text(String(format: translated("%1$@/%2$@ 次"), "\(successes)", "\(count)"))
                             }
                             .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
                             .lineLimit(1).minimumScaleFactor(0.8)
@@ -211,7 +220,7 @@ private struct NetworkWidgetContent: View {
                     .accessibilityElement(children: .combine)
                 }
             }
-        } else { sampleState("等待探测样本", symbol: "waveform.path.ecg") }
+        } else { sampleState(translated("等待探测样本"), symbol: "waveform.path.ecg") }
     }
 
     private func sampleState(_ text: String, symbol: String) -> some View {
@@ -239,8 +248,8 @@ struct NetworkWidget: Widget {
         StaticConfiguration(kind: NetworkWidgetSnapshot.kind, provider: NetworkProvider()) { entry in
             NetworkWidgetView(entry: entry)
         }
-        .configurationDisplayName("巡网猫 · 网络监控")
-        .description("查看最近的网络、上下行流量和探测成功率。")
+        .configurationDisplayName(NSLocalizedString("巡网猫 · 网络监控", comment: ""))
+        .description(NSLocalizedString("查看最近的网络、上下行流量和探测成功率。", comment: ""))
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }

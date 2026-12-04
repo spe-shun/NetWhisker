@@ -39,16 +39,16 @@ struct DNSPanel: View {
     private var querySettings: some View {
         DisclosureGroup(isExpanded: $showsQuerySettings) {
             VStack(spacing: 8) {
-                QuerySettingPicker(title: "解析超时", id: "dns-timeout", options: AppModel.dnsTimeoutOptions,
-                                   selection: $model.dnsTimeoutSeconds) { "\($0) 秒" }
-                    .help("每个域名等待 IPv4 和 IPv6 解析结果的最长时间")
-                QuerySettingPicker(title: "同时查询域名数", id: "dns-concurrency", options: AppModel.dnsConcurrencyOptions,
-                                   selection: $model.dnsConcurrency) { "\($0) 个" }
+                QuerySettingPicker(title: NSLocalizedString("解析超时", comment: ""), id: "dns-timeout", options: AppModel.dnsTimeoutOptions,
+                                   selection: $model.dnsTimeoutSeconds) { String(format: NSLocalizedString("%1$@ 秒", comment: ""), "\($0)") }
+                    .help(NSLocalizedString("每个域名等待 IPv4 和 IPv6 解析结果的最长时间", comment: ""))
+                QuerySettingPicker(title: NSLocalizedString("同时查询域名数", comment: ""), id: "dns-concurrency", options: AppModel.dnsConcurrencyOptions,
+                                   selection: $model.dnsConcurrency) { String(format: NSLocalizedString("%1$@ 个", comment: ""), "\($0)") }
             }
             .controlSize(.small)
             .padding(.top, 8)
         } label: {
-            Label("查询设置", systemImage: "slider.horizontal.3")
+            Label(NSLocalizedString("查询设置", comment: ""), systemImage: "slider.horizontal.3")
                 .font(.subheadline.weight(.medium))
         }
         .padding(.horizontal, 18)
@@ -59,7 +59,7 @@ struct DNSPanel: View {
     private var domainList: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Label("域名", systemImage: "globe").font(.headline)
+                Label(NSLocalizedString("域名", comment: ""), systemImage: "globe").font(.headline)
                 Text(model.rows.count.formatted()).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                 Spacer(minLength: 4)
                 queryActions
@@ -83,7 +83,7 @@ struct DNSPanel: View {
                 }
             }
             if model.rows.isEmpty && draft == nil {
-                Label("尚未添加域名", systemImage: "globe")
+                Label(NSLocalizedString("尚未添加域名", comment: ""), systemImage: "globe")
                     .font(.callout).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity).padding(.vertical, 34)
             }
@@ -151,23 +151,23 @@ struct DNSPanel: View {
     }
 
     @ViewBuilder private var queryActions: some View {
-        Button("添加域名", systemImage: "plus") { beginEditing(nil) }
+        Button(NSLocalizedString("添加域名", comment: ""), systemImage: "plus") { beginEditing(nil) }
             .buttonStyle(.glass).controlSize(.small).disabled(draft != nil)
         if model.isQuerying {
-            Button("取消全部") { model.cancelAll() }.buttonStyle(.bordered).controlSize(.small)
+            Button(NSLocalizedString("取消全部", comment: "")) { model.cancelAll() }.buttonStyle(.bordered).controlSize(.small)
         }
-        Button("全部查询", systemImage: "arrow.clockwise") { model.queryAll() }
+        Button(NSLocalizedString("全部查询", comment: ""), systemImage: "arrow.clockwise") { model.queryAll() }
             .buttonStyle(.glassProminent).controlSize(.small)
             .tint(WhiskerPalette.accent).disabled(model.rows.isEmpty)
     }
 
     private var moreMenu: some View {
-        NativeMenuButton(systemImage: "ellipsis.circle", accessibilityLabel: "更多", items: [
+        NativeMenuButton(systemImage: "ellipsis.circle", accessibilityLabel: NSLocalizedString("更多", comment: ""), items: [
             .action(title: "Proxycheck") { open("https://proxycheck.io") },
             .action(title: "DB-IP") { open("https://db-ip.com") },
             .action(title: "BrowserLeaks", systemImage: "arrow.up.right.square") { open("https://browserleaks.com/ip") }
         ])
-        .frame(width: 26, height: 26).help("更多")
+        .frame(width: 26, height: 26).help(NSLocalizedString("更多", comment: ""))
     }
 
     private func open(_ string: String) { if let url = URL(string: string) { NSWorkspace.shared.open(url) } }

@@ -3,7 +3,11 @@ import NetWhiskerCore
 import SwiftUI
 
 struct MenuConsole: View {
-    static let preferredSize = CGSize(width: 360, height: 112)
+    private static let connectionHeight: CGFloat = 92
+
+    static func preferredSize(showsConnection: Bool) -> CGSize {
+        CGSize(width: 360, height: showsConnection ? 113 + connectionHeight : 112)
+    }
 
     let model: AppModel
     let dashboard: NetworkDashboardModel
@@ -12,6 +16,18 @@ struct MenuConsole: View {
     let close: () -> Void
 
     var body: some View {
+        Group {
+            if size.height < Self.preferredSize(showsConnection: dashboard.environmentEnabled).height {
+                ScrollView { rows }
+            } else {
+                rows
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .onExitCommand(perform: close)
+    }
+
+    private var rows: some View {
         VStack(spacing: 0) {
             HStack(spacing: size.width < 300 ? 6 : 12) {
                 rate("下载", symbol: "arrow.down.left", color: WhiskerPalette.accent, value: dashboard.traffic?.downloadBytesPerSecond)
@@ -35,14 +51,18 @@ struct MenuConsole: View {
                 .help("打开 NetWhisker")
             }
             .padding(.horizontal, size.width < 300 ? 10 : 14)
-            .frame(maxHeight: .infinity)
+            .frame(height: 63)
             Divider()
             QuickDNSRow(model: model)
                 .padding(.horizontal, 14)
-                .frame(height: min(size.height * 0.43, 48))
+                .frame(height: 48)
+            if dashboard.environmentEnabled {
+                Divider()
+                MenuConnectionSummary(details: dashboard.menuConnectionDetails,
+                                      isLoading: dashboard.isLoadingMenuConnection, width: size.width)
+                    .frame(height: Self.connectionHeight)
+            }
         }
-        .frame(width: size.width, height: size.height)
-        .onExitCommand(perform: close)
     }
 
     private func rate(_ title: String, symbol: String, color: Color, value: Double?) -> some View {

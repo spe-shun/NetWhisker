@@ -15,6 +15,21 @@ struct DashboardNetworkPath: Equatable {
     let trafficInterface: String?
     // The local network signature can distinguish networks that reuse the same IP range.
     let identity: [String]
+    let menuConnection: MenuConnectionTarget?
+
+    init(environment: NetworkEnvironmentSnapshot, trafficInterface: String?, identity: [String],
+         menuConnection: MenuConnectionTarget? = nil) {
+        self.environment = environment
+        self.trafficInterface = trafficInterface
+        self.identity = identity
+        self.menuConnection = menuConnection
+    }
+}
+
+struct MenuConnectionTarget: Equatable, Sendable {
+    let interfaceName: String
+    let serviceName: String?
+    let hardware: String?
 }
 
 struct TrafficCounters: Equatable {
@@ -62,6 +77,7 @@ enum SystemNetworkDashboard {
         let order = values["Setup:/Network/Global/IPv4"]?["ServiceOrder"] as? [String] ?? []
         let candidates = [service].compactMap { $0 } + order
         var carrier: String?
+        var carrierService: String?
         var carrierSignature: [String] = []
         for id in candidates where interface != nil {
             let device = values["Setup:/Network/Service/\(id)/Interface"]
@@ -70,13 +86,22 @@ enum SystemNetworkDashboard {
             let states = ["IPv4", "IPv6"].compactMap { values["State:/Network/Service/\(id)/" + $0] }
             guard states.contains(where: { $0["InterfaceName"] as? String == name && !($0["Addresses"] as? [String] ?? []).isEmpty }) else { continue }
             carrier = name
+            carrierService = id
             carrierSignature = [id, name] + states.flatMap { ($0["Addresses"] as? [String] ?? []) +
                 [$0["Router"], $0["NetworkSignature"]].compactMap { $0 as? String } }
             break
         }
         let signature = [service, interface, service4["NetworkSignature"] as? String, service6["NetworkSignature"] as? String]
             .compactMap { $0 } + carrierSignature
-        return DashboardNetworkPath(environment: env, trafficInterface: carrier, identity: signature)
+        let connectionService = carrierService ?? service
+        let connectionConfig = connectionService.flatMap { values["Setup:/Network/Service/" + $0] }
+        let connectionDevice = connectionService.flatMap { values["Setup:/Network/Service/" + $0 + "/Interface"] }
+        let connection = (carrier ?? interface).map { name in
+            MenuConnectionTarget(interfaceName: name,
+                                 serviceName: connectionConfig?["UserDefinedName"] as? String,
+                                 hardware: connectionDevice?["Hardware"] as? String)
+        }
+        return DashboardNetworkPath(environment: env, trafficInterface: carrier, identity: signature, menuConnection: connection)
     }
 
     private static func unique(_ strings: [String]) -> [String] {

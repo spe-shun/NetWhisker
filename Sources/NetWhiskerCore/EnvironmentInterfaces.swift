@@ -70,6 +70,13 @@ public enum EnvironmentInterfaces {
         return host.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
     }
 
+    static func numericAddress(_ address: UnsafePointer<sockaddr>, mask: UnsafePointer<sockaddr>?) -> String? {
+        guard let host = numericHost(address) else { return nil }
+        let family = Int32(address.pointee.sa_family)
+        let prefix = mask.flatMap { prefixLength(mask: $0, family: family) }
+        return host + (prefix.map { "/\($0)" } ?? "")
+    }
+
     private struct Interface {
         let name: String
         let flags: UInt32
@@ -98,9 +105,8 @@ public enum EnvironmentInterfaces {
                 if text != "02:00:00:00:00:00" { mac = text }
                 return
             }
-            guard family == AF_INET || family == AF_INET6, let host = numericHost(address) else { return }
-            let prefix = entry.ifa_netmask.flatMap { prefixLength(mask: $0, family: family) }
-            let cidr = host + (prefix.map { "/\($0)" } ?? "")
+            guard family == AF_INET || family == AF_INET6,
+                  let cidr = numericAddress(address, mask: entry.ifa_netmask) else { return }
             if family == AF_INET {
                 if !v4.contains(cidr) { v4.append(cidr) }
             } else if !v6.contains(cidr) { v6.append(cidr) }

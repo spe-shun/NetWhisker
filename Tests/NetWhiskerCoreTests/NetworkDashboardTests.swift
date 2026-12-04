@@ -25,6 +25,10 @@ private final class DashboardFixture {
         NetworkEnvironmentDetails(configuration: [], interfaces: [])
     }
     let observer = DashboardPathObserver()
+    var readMenuConnection: @Sendable (MenuConnectionTarget, NWInterface.InterfaceType?, Bool) async -> MenuConnectionDetails = { target, _, _ in
+        MenuConnectionDetails(interfaceName: target.interfaceName, kind: .wifi, serviceName: nil,
+                              linkMegabitsPerSecond: nil, ipv4: [], ipv6: [], isExpensive: false)
+    }
     var path = DashboardNetworkPath(environment: .init(interfaceName: "en0", serviceName: "Wi-Fi", addresses: [],
                                                         gateways: [], dnsServers: []), trafficInterface: "en0", identity: ["A"])
     var counters: TrafficCounters? = .init(interfaceIndex: 1, received: 10, sent: 20, uptime: 100)
@@ -43,7 +47,7 @@ private final class DashboardFixture {
             self.counterReads.append($0)
             return self.counters
         }, request: timedRequest, makeObserver: { _ in self.observers += 1; return self.observer },
-           now: { self.date }, environmentInspector: environmentInspector)
+           now: { self.date }, environmentInspector: environmentInspector, readMenuConnection: readMenuConnection)
     }
 }
 
@@ -78,6 +82,49 @@ private final class DashboardProbeProtocol: URLProtocol, @unchecked Sendable {
 
 @Suite
 struct NetworkDashboardTests {
+    @Test @MainActor func menuConnectionReadsOnlyWhileMenuIsOpenAndRejectsAnObsoleteSnapshot() async throws {
+        let fixture = DashboardFixture()
+        let reader = DeferredMenuConnection()
+        fixture.readMenuConnection = { target, _, _ in await reader.read(target.interfaceName) }
+        func path(_ interface: String) -> DashboardNetworkPath {
+            DashboardNetworkPath(environment: fixture.path.environment, trafficInterface: interface, identity: [interface],
+                                 menuConnection: MenuConnectionTarget(interfaceName: interface, serviceName: nil, hardware: nil))
+        }
+        fixture.path = path("en0")
+        let model = fixture.model()
+        defer {
+            model.stop()
+            reader.finish("en0")
+            reader.finish("en1")
+            fixture.defaults.removePersistentDomain(forName: fixture.suite)
+        }
+        model.start()
+        model.setWindowVisible(true, managementVisible: true)
+        model.refreshPath()
+        #expect(!model.isLoadingMenuConnection && reader.calls.isEmpty)
+
+        model.setWindowVisible(true, managementVisible: true, menuVisible: true)
+        try await waitUntil { reader.calls == ["en0"] }
+        fixture.path = path("en1")
+        model.refreshPath()
+        try await waitUntil { reader.calls == ["en0", "en1"] }
+        reader.finish("en0")
+        await Task.yield()
+        #expect(model.menuConnectionDetails == nil && model.isLoadingMenuConnection)
+        reader.finish("en1")
+        try await waitUntil { model.menuConnectionDetails?.interfaceName == "en1" }
+
+        model.environmentEnabled = false
+        #expect(model.menuConnectionDetails == nil && !model.isLoadingMenuConnection)
+        model.refreshPath()
+        #expect(reader.calls == ["en0", "en1"])
+        model.setWindowVisible(true, managementVisible: true)
+        model.environmentEnabled = true
+        model.refreshPath()
+        #expect(model.menuConnectionDetails == nil && !model.isLoadingMenuConnection)
+        #expect(reader.calls == ["en0", "en1"])
+    }
+
     @Test @MainActor func environmentDetailsRequireVisibleMainPageAndEnabledModule() {
         let fixture = DashboardFixture()
         let model = fixture.model()
@@ -410,7 +457,9 @@ struct NetworkDashboardTests {
             "State:/Network/Service/vpn/IPv4": ["Addresses": ["192.0.2.10"], "Router": "192.0.2.1"],
             "State:/Network/Global/DNS": ["ServerAddresses": ["192.0.2.53"]],
             "Setup:/Network/Global/IPv4": ["ServiceOrder": ["vpn", "unplugged", "wifi", "lan"]],
+            "Setup:/Network/Service/vpn": ["UserDefinedName": "VPN"],
             "Setup:/Network/Service/unplugged/Interface": ["Hardware": "Ethernet", "DeviceName": "en4"],
+            "Setup:/Network/Service/wifi": ["UserDefinedName": "Sample Wi-Fi"],
             "Setup:/Network/Service/wifi/Interface": ["Hardware": "AirPort", "DeviceName": "en1"],
             "State:/Network/Service/wifi/IPv4": ["Addresses": ["192.0.2.4"], "InterfaceName": "en1"],
             "Setup:/Network/Service/lan/Interface": ["Hardware": "Ethernet", "DeviceName": "en2"],
@@ -418,16 +467,24 @@ struct NetworkDashboardTests {
         ]
         let path = SystemNetworkDashboard.path(from: values)
         #expect(path.trafficInterface == "en1")
+        #expect(path.menuConnection == MenuConnectionTarget(interfaceName: "en1", serviceName: "Sample Wi-Fi", hardware: "AirPort"))
         #expect(path.environment.interfaceName == "utun3")
         #expect(path.environment.gateways == ["192.0.2.1"])
         #expect(path.environment.dnsServers == ["192.0.2.53"])
         let offline = SystemNetworkDashboard.path(from: [:])
-        #expect(offline.trafficInterface == nil && offline.environment.interfaceName == nil)
+        #expect(offline.trafficInterface == nil && offline.environment.interfaceName == nil && offline.menuConnection == nil)
         var ipv6Only = values
         ipv6Only.removeValue(forKey: "State:/Network/Global/IPv4")
         ipv6Only["State:/Network/Global/IPv6"] = ["PrimaryInterface": "en2", "PrimaryService": "lan"]
         let v6 = SystemNetworkDashboard.path(from: ipv6Only)
         #expect(v6.trafficInterface == "en2" && v6.environment.addresses == ["2001:db8::1"])
+        #expect(v6.menuConnection?.hardware == "Ethernet")
+        var noPhysicalCarrier = values
+        noPhysicalCarrier.removeValue(forKey: "Setup:/Network/Global/IPv4")
+        let tunnel = SystemNetworkDashboard.path(from: noPhysicalCarrier)
+        #expect(tunnel.trafficInterface == nil)
+        #expect(tunnel.menuConnection?.interfaceName == "utun3")
+        #expect(tunnel.menuConnection?.serviceName == "VPN")
     }
 
     @Test func headProbeOnlyCountsSuccessfulHTTPResponses() async throws {
@@ -727,5 +784,22 @@ struct NetworkDashboardTests {
             try await Task.sleep(for: .milliseconds(5))
         }
         Issue.record("等待离线请求完成超时")
+    }
+}
+
+@MainActor
+private final class DeferredMenuConnection {
+    private(set) var calls: [String] = []
+    private var pending: [String: CheckedContinuation<MenuConnectionDetails, Never>] = [:]
+
+    func read(_ name: String) async -> MenuConnectionDetails {
+        calls.append(name)
+        return await withCheckedContinuation { pending[name] = $0 }
+    }
+
+    func finish(_ name: String) {
+        pending.removeValue(forKey: name)?.resume(returning: MenuConnectionDetails(
+            interfaceName: name, kind: .wifi, serviceName: nil, linkMegabitsPerSecond: nil,
+            ipv4: [], ipv6: [], isExpensive: false))
     }
 }

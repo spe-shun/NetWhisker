@@ -148,8 +148,10 @@ import NetWhiskerCore
     private var displaysSleeping = false
     private func updateVisibility() {
         let mainVisible = managementWindow.map { $0.isVisible && !$0.isMiniaturized && $0.occlusionState.contains(.visible) } ?? false
-        dashboard.setWindowVisible(!displaysSleeping && (mainVisible || panel?.isVisible == true),
-                                   managementVisible: !displaysSleeping && mainVisible)
+        let menuVisible = panel?.isVisible == true
+        dashboard.setWindowVisible(!displaysSleeping && (mainVisible || menuVisible),
+                                   managementVisible: !displaysSleeping && mainVisible,
+                                   menuVisible: !displaysSleeping && menuVisible)
     }
 
     @objc private func willSleep() { dashboard.setSleeping(true) }
@@ -242,7 +244,8 @@ import NetWhiskerCore
     }
 
     private func currentPanelFrame() -> CGRect? {
-        PanelPlacement.frame(for: statusItem?.button, preferredSize: MenuConsole.preferredSize)
+        PanelPlacement.frame(for: statusItem?.button,
+                             preferredSize: MenuConsole.preferredSize(showsConnection: dashboard.environmentEnabled))
     }
 
     private func makeConsole(size: CGSize) -> MenuConsole {

@@ -26,6 +26,8 @@ public final class NetworkDashboardModel {
     public private(set) var menuStatus: NetworkMenuStatus = .pending
     public let environmentInspector: NetworkEnvironmentInspector
     public private(set) var environment: NetworkEnvironmentSnapshot?
+    public private(set) var menuConnectionDetails: MenuConnectionDetails?
+    public private(set) var isLoadingMenuConnection = false
     public private(set) var traffic: NetworkTrafficRate?
     public private(set) var widgetTraffic: NetworkTrafficRate?
     public private(set) var trafficHistory: [NetworkTrafficRate] = []
@@ -116,8 +118,10 @@ public final class NetworkDashboardModel {
     @ObservationIgnored private let request: @Sendable (URL, Int) async throws -> Bool
     @ObservationIgnored private let makeObserver: (@escaping @Sendable () -> Void) -> (any DashboardNetworkObserving)?
     @ObservationIgnored private let now: () -> Date
+    @ObservationIgnored private let readMenuConnection: @Sendable (MenuConnectionTarget, NWInterface.InterfaceType?, Bool) async -> MenuConnectionDetails
     @ObservationIgnored private var started = false
     @ObservationIgnored private var managementWindowVisible = false
+    @ObservationIgnored private var menuPanelVisible = false
     @ObservationIgnored private var environmentPageOpen = false
     @ObservationIgnored private var visible = false
     @ObservationIgnored private var sleeping = false
@@ -125,6 +129,8 @@ public final class NetworkDashboardModel {
     @ObservationIgnored private var watching = false
     @ObservationIgnored private var observer: (any DashboardNetworkObserving)?
     @ObservationIgnored private var updateTask: Task<Void, Never>?
+    @ObservationIgnored private var menuConnectionTask: Task<Void, Never>?
+    @ObservationIgnored private var menuConnectionTarget: MenuConnectionTarget?
     @ObservationIgnored private var trafficTask: Task<Void, Never>?
     @ObservationIgnored private var qualityTask: Task<Void, Never>?
     @ObservationIgnored private var widgetPathIdentity: [String]?
@@ -146,8 +152,13 @@ public final class NetworkDashboardModel {
     init(defaults: UserDefaults, readPath: @escaping (Bool) -> DashboardNetworkPath,
          readCounters: @escaping (String) -> TrafficCounters?, request: @escaping @Sendable (URL, Int) async throws -> Bool,
          makeObserver: @escaping (@escaping @Sendable () -> Void) -> (any DashboardNetworkObserving)?, now: @escaping () -> Date,
-         environmentInspector: NetworkEnvironmentInspector = NetworkEnvironmentInspector()) {
+         environmentInspector: NetworkEnvironmentInspector = NetworkEnvironmentInspector(),
+         readMenuConnection: @escaping @Sendable (MenuConnectionTarget, NWInterface.InterfaceType?, Bool) async -> MenuConnectionDetails = {
+             await MenuConnectionDetails.read(interface: $0.interfaceName, serviceName: $0.serviceName, hardware: $0.hardware,
+                                              interfaceType: $1, isExpensive: $2)
+         }) {
         self.environmentInspector = environmentInspector
+        self.readMenuConnection = readMenuConnection
         self.defaults = defaults
         self.readPath = readPath
         self.readCounters = readCounters
@@ -173,6 +184,7 @@ public final class NetworkDashboardModel {
     deinit {
         observer?.stop()
         updateTask?.cancel()
+        menuConnectionTask?.cancel()
         trafficTask?.cancel()
         qualityTask?.cancel()
         for probe in running.values { probe.task.cancel() }
@@ -190,10 +202,14 @@ public final class NetworkDashboardModel {
         configure()
     }
 
-    public func setWindowVisible(_ visible: Bool, managementVisible: Bool = false) {
+    public func setWindowVisible(_ visible: Bool, managementVisible: Bool = false, menuVisible: Bool = false) {
         if managementWindowVisible != managementVisible {
             managementWindowVisible = managementVisible
             updateEnvironmentInspector()
+        }
+        if menuPanelVisible != menuVisible {
+            menuPanelVisible = menuVisible
+            updateMenuConnection()
         }
         guard self.visible != visible else { return }
         self.visible = visible
@@ -218,6 +234,38 @@ public final class NetworkDashboardModel {
         let visible = environmentDetailsVisible
         environmentInspector.update(visible: visible, changed: changed,
                                    path: visible ? observer?.currentPath?.environmentGroup : nil)
+    }
+
+    private func updateMenuConnection(refresh: Bool = false, clear: Bool = false) {
+        guard started, !sleeping, environmentEnabled, menuPanelVisible, let target = path?.menuConnection else {
+            guard menuConnectionTarget != nil else { return }
+            menuConnectionTask?.cancel()
+            menuConnectionTask = nil
+            menuConnectionTarget = nil
+            menuConnectionDetails = nil
+            isLoadingMenuConnection = false
+            return
+        }
+        let changed = menuConnectionTarget != target
+        guard refresh || changed else { return }
+        menuConnectionTask?.cancel()
+        if clear || changed { menuConnectionDetails = nil }
+        menuConnectionTarget = target
+        isLoadingMenuConnection = true
+
+        let networkPath = observer?.currentPath
+        let type = networkPath?.availableInterfaces.first(where: { $0.name == target.interfaceName })?.type
+        let onPath = path?.environment.interfaceName == target.interfaceName
+            || type.map { networkPath?.usesInterfaceType($0) == true } == true
+        let isExpensive = onPath && networkPath?.isExpensive == true
+        menuConnectionTask = Task { [weak self, readMenuConnection] in
+            guard !Task.isCancelled else { return }
+            let details = await readMenuConnection(target, type, isExpensive)
+            guard let self, !Task.isCancelled else { return }
+            if menuConnectionDetails != details { menuConnectionDetails = details }
+            isLoadingMenuConnection = false
+            menuConnectionTask = nil
+        }
     }
 
     public func setSleeping(_ sleeping: Bool) {
@@ -307,6 +355,7 @@ public final class NetworkDashboardModel {
     private func configure() {
         guard wantsPath else {
             updateEnvironmentInspector()
+            updateMenuConnection()
             watching = false
             lastPathStatus = nil
             observer?.stop()
@@ -328,6 +377,7 @@ public final class NetworkDashboardModel {
             refreshPath()
         } else {
             updateEnvironmentInspector()
+            updateMenuConnection()
             updateServices()
         }
     }
@@ -354,8 +404,10 @@ public final class NetworkDashboardModel {
             stopTraffic()
             cancelProbes()
         }
+        let changedConnection = path?.identity != next.identity
         path = next
         updateEnvironmentInspector(changed: true)
+        updateMenuConnection(refresh: true, clear: changedConnection)
         updateServices()
     }
 

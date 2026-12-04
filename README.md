@@ -1,6 +1,6 @@
 # NetWhisker · 巡网猫
 
-NetWhisker 是一款 macOS 26 原生网络监控应用。打开主窗口可以查看当前 Mac 的上下行流量、接口和默认网关，分别跟踪多个网址的 HTTPS 成功率。菜单栏上下两行分别显示上传和下载速率。点击后可以看网速趋势、查看和切换 DNS、查看本机连接，也可以从右下角的图标打开主窗口。网络环境、网速、目标检测和 DNS 工具可独立开关。
+NetWhisker 是一款 macOS 26 原生网络监控应用。打开主窗口可以查看当前 Mac 的上下行流量、接口和默认网关，分别跟踪多个网址的 HTTPS 成功率。菜单栏上下两行分别显示上传和下载速率。点击后可以看网速趋势、查看和切换 DNS、查看本机连接，也可以用面板上的图标打开主窗口。网络环境、网速、目标检测和 DNS 工具可独立开关。
 
 ![NetWhisker 监控概览，使用示例网络和流量数据](docs/images/overview.png)
 
@@ -31,9 +31,9 @@ NetWhisker 是一款 macOS 26 原生网络监控应用。打开主窗口可以�
 
 面板下方先显示连接类型、接口和链路速率，随后是对齐的 IPv4、IPv6 和 DNS。网速使用物理网卡时，连接详情也读该网卡。Wi-Fi 的链路速率是当前无线发送速率。IPv4 和 IPv6 行显示纯 IP，点击右侧图标可复制完整 IP。多个地址可悬停查看，右键可复制全部。打开面板或系统报告网络变化时更新连接详情，内容随「网络环境」开关显示。macOS 将部分蜂窝网络和个人热点标为高成本网络，面板按系统识别的连接类型显示，并另行标出高成本状态。[Apple 的高成本网络说明](https://developer.apple.com/documentation/network/nwpath/isexpensive)
 
-菜单栏面板的 DNS 行显示当前的默认解析地址。点双向箭头图标后，可在「当前网卡」或「系统 DNS」下选择预设。每条预设带用途说明和地址，两个范围各自根据配置显示勾选状态。预设包括自动、本机回环 `127.0.0.1`、114 DNS、阿里 DNS、腾讯 DNSPod、Cloudflare、Google DNS、Quad9 和 Cloudflare 家庭版。
+菜单栏面板的 DNS 行显示当前的默认解析地址。点击双向箭头，可为当前网卡对应的网络服务切换 DNS 预设。菜单显示每个预设的用途和地址，并按该服务的手动设置显示勾选状态。预设包括自动、本机回环 `127.0.0.1`、114 DNS、阿里 DNS、腾讯 DNSPod、Cloudflare、Google DNS、Quad9 和 Cloudflare 家庭版。
 
-主窗口的「DNS 配置」也可为这两个范围输入自定义 IPv4 或 IPv6 地址。当前网卡修改一项网络服务。「系统 DNS」将同一组地址写入当前网络位置里符合条件的已启用网络服务。应用前可以查看目标名单，识别不出当前网卡时可在配置页选择具体服务。选「默认（自动）」会清空目标服务的手动地址，由 macOS 使用网络提供的配置，原有搜索域会保留。各个生效的系统解析器及匹配域可在「网络环境 → DNS」查看。[Apple 的网络服务 DNS 设置说明](https://support.apple.com/guide/mac-help/change-dns-settings-on-mac-mh14127/mac)
+主窗口的「DNS 配置」默认针对当前网卡，也可明确选择当前网络位置中的其他网卡。每次应用只修改选中的网络服务，可使用预设或填写自定义 IPv4、IPv6 地址。选「默认（自动）」会清空该服务的手动地址，由 macOS 使用网络提供的配置，原有搜索域会保留。各个生效的系统解析器及匹配域可在「网络环境 → DNS」查看。[Apple 的网络服务 DNS 设置说明](https://support.apple.com/guide/mac-help/change-dns-settings-on-mac-mh14127/mac)
 
 在「DNS 工具」点击域名行的铅笔可就地编辑或删除，展开结果可查看并复制完整的 IPv4、IPv6 地址。点击域名列表上方的「添加域名」或「全部查询」可执行相应操作。展开「查询设置」可调整 DNS 解析超时（3 至 30 秒，默认 7 秒）和同时查询的域名数（1 至 6，默认 3）。解析超时仅适用于等待 IPv4 和 IPv6 地址，路由和归属地各自计时。
 
@@ -78,3 +78,7 @@ DNS 解析和切换无需账号。手动查询公网 IP 归属地时，未填写
 - **IPinfo Lite** 提供国家级归属地。注册账号后，从 Lite 控制台复制 Access Token。[注册 IPinfo](https://ipinfo.io/signup) · [打开 Lite 控制台](https://ipinfo.io/dashboard/lite)
 
 密钥以明文存放在当前 Mac 用户的 `~/Library/Application Support/com.speshun.netwhisker/credentials/locations.json` 中，目录权限为 `0700`、文件权限为 `0600`。打开设置和保存密钥均不会向服务商发送请求。升级后，NetWhisker 不再访问系统钥匙串中的旧密钥。
+
+## 许可证
+
+NetWhisker 采用 GNU General Public License v3.0 only（SPDX 标识为 `GPL-3.0-only`）。[许可证全文](LICENSE)

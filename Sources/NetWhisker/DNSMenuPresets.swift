@@ -1,14 +1,6 @@
 import NetWhiskerCore
 
 @MainActor
-func dnsPresetItems(for services: [NetworkServiceInfo], select: @escaping @MainActor (DNSWriteAction) -> Void) -> [NativeMenuItem] {
-    let selectedAction = services.isEmpty ? nil : DNSWriteAction.allCases.first { action in
-        services.allSatisfy { $0.manualServers == action.manualServers }
-    }
-    return dnsPresetItems(selectedAction: selectedAction, isEnabled: !services.isEmpty, select: select)
-}
-
-@MainActor
 func dnsPresetItems(selectedAction: DNSWriteAction?, isEnabled: Bool = true,
                     select: @escaping @MainActor (DNSWriteAction) -> Void) -> [NativeMenuItem] {
     DNSWriteAction.allCases.map { action in

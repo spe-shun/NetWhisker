@@ -155,71 +155,39 @@ struct DNSConfigurationTests {
         #expect(SystemDNSReader.adapterServiceID(in: [v4: wifi, v6: vpn], services: services) == "wifi")
         #expect(SystemDNSReader.primaryRoute(in: [v4: wifi, v6: vpn]).serviceID == nil)
         #expect(SystemDNSReader.adapterServiceID(in: [v4: wifi, v6: lan], services: services) == nil)
+        #expect(SystemDNSReader.adapterServiceID(in: [v4: ["PrimaryService": "wifi"]], services: services) == nil)
+        #expect(SystemDNSReader.adapterServiceID(in: [v4: ["PrimaryService": "wifi", "PrimaryInterface": "en1"]], services: services) == nil)
         #expect(SystemDNSReader.adapterServiceID(in: [v4: vpn, wifiKey: wifiState], services: services) == "wifi")
+        #expect(SystemDNSReader.adapterServiceID(in: [v4: vpn], services: services) == nil)
         #expect(SystemDNSReader.adapterServiceID(in: [v4: vpn, wifiKey: wifiState, lanKey: lanState], services: services) == nil)
         #expect(SystemDNSReader.adapterServiceID(in: [wifiKey: wifiState], services: services) == nil)
     }
 
-    @Test func batchStagesAllTargetsAndCommitsOnceWithoutChangingTheirSearchDomains() {
-        let session = MockDNSPreferencesSession(configs: [
-            "wifi": ["ServerAddresses": ["8.8.8.8"], "SearchDomains": ["home.example"]],
-            "lan": ["ServerAddresses": ["1.1.1.1"], "SearchDomains": ["internal.example"]]
-        ])
-        let result = DNSWriteTransaction.perform(session: session, serviceIDs: ["wifi", "lan"],
-                                                 servers: DNSWriteAction.ali.manualServers, validateTarget: {})
-        #expect(result.status == .applied)
-        #expect(session.events == ["authorize", "lock", "read:wifi", "write:wifi", "read:lan", "write:lan", "commit", "apply", "unlock"])
-        #expect(session.configs["wifi"]?["SearchDomains"] as? [String] == ["home.example"])
-        #expect(session.configs["lan"]?["SearchDomains"] as? [String] == ["internal.example"])
-        for config in session.configs.values {
-            #expect(config["ServerAddresses"] as? [String] == DNSWriteAction.ali.manualServers)
-        }
-    }
-
-    @Test func failureStagingSecondServiceCannotCommitTheFirstService() {
-        let session = MockDNSPreferencesSession(failure: "write:lan", configs: ["wifi": [:], "lan": [:]])
-        let result = DNSWriteTransaction.perform(session: session, serviceIDs: ["wifi", "lan"],
-                                                 servers: DNSWriteAction.cloudflare.manualServers, validateTarget: {})
-        #expect(result.status == .failed)
-        #expect(session.events == ["authorize", "lock", "read:wifi", "write:wifi", "read:lan", "write:lan", "unlock"])
-    }
-
-    @Test(arguments: [1, 2, 3])
-    func bulkScopeChangeIsRejectedAcrossTheAuthorizationAndCommitBoundaries(at comparison: Int) {
-        let session = MockDNSPreferencesSession()
-        var reads = 0
-        let result = DNSWriteTransaction.perform(session: session, serviceIDs: ["wifi", "lan"], servers: []) {
-            reads += 1
-            if reads == comparison { throw DNSConfigurationError.systemServicesChanged }
-        }
-        #expect(result.status == .failed && !session.events.contains("commit"))
-        #expect(reads == comparison)
-        if comparison == 1 { #expect(session.events.isEmpty) }
-    }
-
-    @Test func systemReadbackRequiresEveryServiceToMatch() async {
-        let wifi = NetworkServiceInfo(id: "wifi", name: "Wi-Fi", interfaceName: "en0", manualServers: DNSWriteAction.ali.manualServers)
-        let lan = NetworkServiceInfo(id: "lan", name: "Ethernet", interfaceName: "en1", manualServers: ["223.5.5.5"])
-        let snapshot = DNSConfigurationSnapshot(services: [wifi, lan], resolvers: [], systemServiceIDs: ["wifi", "lan"],
-                                                currentAdapterServiceID: "wifi")
-        let controller = DNSConfigurationController(makeSession: { MockDNSPreferencesSession() }, readSnapshot: { snapshot },
-                                                   readSystemServiceIDs: { ["wifi", "lan"] })
-        let result = await controller.writeSystem(serviceIDs: ["wifi", "lan"], action: .ali)
-        #expect(result.status == .verificationFailed)
-        #expect(result.snapshot?.systemServices == [wifi, lan])
-        let stale = await controller.writeSystem(serviceIDs: ["wifi"], action: .ali)
-        #expect(stale.status == .failed)
-        #expect(stale.message == DNSConfigurationError.systemServicesChanged.localizedDescription)
+    @Test func configurableServicesExcludeDisabledServicesAndKeepUnresolvedAdaptersUnselected() {
+        let wifi = NetworkServiceInfo(id: "wifi", name: "Wi-Fi", interfaceName: "en0")
+        let lan = NetworkServiceInfo(id: "lan", name: "Ethernet", interfaceName: "en1", isEnabled: false)
+        let vpn = NetworkServiceInfo(id: "vpn", name: "VPN", interfaceName: "utun9")
+        let snapshot = DNSConfigurationSnapshot(services: [wifi, lan, vpn], resolvers: [],
+                                                primaryServiceID: wifi.id, configurableServiceIDs: [wifi.id, lan.id])
+        #expect(snapshot.configurableServices == [wifi])
+        #expect(snapshot.primaryService == wifi)
+        #expect(snapshot.currentAdapterService == nil)
+        #expect(DNSConfigurationSnapshot(services: [wifi], resolvers: [],
+                                         primaryServiceID: wifi.id).currentAdapterService == nil)
     }
 
     @Test func adapterWriteUsesSeparateGuardFromTheSystemDefaultService() async {
         let wifi = NetworkServiceInfo(id: "wifi", name: "Wi-Fi", interfaceName: "en0", manualServers: DNSWriteAction.google.manualServers)
         let vpn = NetworkServiceInfo(id: "vpn", name: "VPN", interfaceName: "utun9")
-        let snapshot = DNSConfigurationSnapshot(services: [wifi, vpn], resolvers: [], primaryServiceID: "vpn",
-                                                systemServiceIDs: ["wifi"], currentAdapterServiceID: "wifi")
+        let resolver = DNSResolver(id: "vpn", interfaceName: "utun9", nameservers: ["127.0.0.1"])
+        let snapshot = DNSConfigurationSnapshot(services: [wifi, vpn], resolvers: [resolver], primaryServiceID: "vpn",
+                                                configurableServiceIDs: ["wifi"], currentAdapterServiceID: "wifi")
         let controller = DNSConfigurationController(makeSession: { MockDNSPreferencesSession() }, readSnapshot: { snapshot },
                                                    readPrimaryServiceID: { "vpn" }, readCurrentAdapterServiceID: { "wifi" })
-        #expect((await controller.writeCurrentAdapter(serviceID: "wifi", action: .google)).status == .applied)
+        let success = await controller.writeCurrentAdapter(serviceID: "wifi", action: .google)
+        #expect(success.status == .applied)
+        #expect(success.message == "「Wi-Fi」的手动 DNS 已设为 8.8.8.8、8.8.4.4。")
+        #expect(success.snapshot?.defaultDNSServers == ["127.0.0.1"])
         let stale = await controller.writeCurrentAdapter(serviceID: "vpn", action: .google)
         #expect(stale.status == .failed)
         #expect(stale.message == DNSConfigurationError.adapterChanged.localizedDescription)
@@ -261,7 +229,7 @@ struct DNSConfigurationTests {
         #expect(result.snapshot != nil)
     }
 
-    @Test func primary114PresetReportsSavedAddressAndActualDefaultResolver() async {
+    @Test func primary114PresetReportsOnlySavedServiceAddress() async {
         let service = NetworkServiceInfo(id: "wifi", name: "Wi-Fi", interfaceName: "en0", manualServers: ["114.114.114.114"])
         let controller = DNSConfigurationController(makeSession: { MockDNSPreferencesSession() }, readSnapshot: {
             DNSConfigurationSnapshot(services: [service], resolvers: [DNSResolver(id: "default", nameservers: ["127.0.0.1"])],
@@ -269,18 +237,19 @@ struct DNSConfigurationTests {
         }, readPrimaryServiceID: { service.id })
         let result = await controller.writePrimary(serviceID: service.id, action: .dns114)
         #expect(result.status == .applied)
-        #expect(result.message.contains("手动 DNS 已设为 114.114.114.114"))
-        #expect(result.message.contains("系统默认 DNS：127.0.0.1"))
+        #expect(result.message == "「Wi-Fi」的手动 DNS 已设为 114.114.114.114。")
+        #expect(result.snapshot?.defaultDNSServers == ["127.0.0.1"])
     }
 
-    @Test func successfulReadbackReportsRemainingVPNResolver() async {
+    @Test func automaticDNSReportsClearedManualAddressesWithOtherResolversStillReadable() async {
         let controller = DNSConfigurationController(makeSession: { MockDNSPreferencesSession() }, readSnapshot: {
             DNSConfigurationSnapshot(services: [NetworkServiceInfo(id: "id", name: "Wi-Fi", interfaceName: "en0")],
                 resolvers: [DNSResolver(id: "vpn", interfaceName: "utun8", nameservers: ["127.0.0.1"])])
         })
         let result = await controller.write(serviceID: "id", action: .automatic)
         #expect(result.status == .applied)
-        #expect(result.message.contains("127.0.0.1"))
+        #expect(result.message == "已清空「Wi-Fi」的手动 DNS。")
+        #expect(result.snapshot?.defaultDNSServers == ["127.0.0.1"])
         #expect(result.snapshot?.services.first?.manualServers.isEmpty == true)
     }
 
@@ -298,11 +267,10 @@ private final class MockDNSPreferencesSession: DNSPreferencesSession {
     var config: [String: Any] = ["ServerAddresses": ["8.8.8.8"], "SearchDomains": ["internal.example"],
                                "SupplementalMatchDomains": ["corp.example"], "ServerPort": 53]
     var events: [String] = []
-    var configs: [String: [String: Any]]
     let failure: String?
     let cancelled: Bool
-    init(failure: String? = nil, cancelled: Bool = false, configs: [String: [String: Any]] = [:]) {
-        self.failure = failure; self.cancelled = cancelled; self.configs = configs
+    init(failure: String? = nil, cancelled: Bool = false) {
+        self.failure = failure; self.cancelled = cancelled
     }
     func step(_ name: String) throws {
         if failure == name { throw cancelled ? DNSConfigurationError.cancelled : .failure("mock \(name)") }
@@ -312,13 +280,11 @@ private final class MockDNSPreferencesSession: DNSPreferencesSession {
     func configuration(serviceID: String) throws -> [String: Any] {
         events.append("read:\(serviceID)")
         try step("read")
-        return configs[serviceID] ?? config
+        return config
     }
     func setConfiguration(_ configuration: [String: Any], serviceID: String) throws {
         events.append("write:\(serviceID)")
         try step("write")
-        try step("write:\(serviceID)")
-        configs[serviceID] = configuration
         config = configuration
     }
     func commit() throws { events.append("commit"); try step("commit") }

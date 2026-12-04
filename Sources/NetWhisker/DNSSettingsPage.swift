@@ -5,81 +5,62 @@ struct DNSSettingsPage: View {
     let model: AppModel
     @State private var specifiedAdapterID: String?
     @State private var adapterDraft = DNSSettingsDraft()
-    @State private var systemDraft = DNSSettingsDraft()
-    @State private var showsSystemScope = false
-    @State private var systemConfirmation: SystemConfirmation?
 
-    private var eligibleServices: [NetworkServiceInfo] { model.configuration?.systemServices ?? [] }
+    private let rowHeight: CGFloat = 26
+
+    private var eligibleServices: [NetworkServiceInfo] { model.configuration?.configurableServices ?? [] }
     private var currentAdapter: NetworkServiceInfo? { model.configuration?.currentAdapterService }
     private var targetAdapter: NetworkServiceInfo? {
         guard let specifiedAdapterID else { return currentAdapter }
         return eligibleServices.first { $0.id == specifiedAdapterID }
     }
-    private var adapterServices: [NetworkServiceInfo] { targetAdapter.map { [$0] } ?? [] }
-    private var systemServiceIDs: [String] { eligibleServices.map(\.id).sorted() }
 
     var body: some View {
         Form {
             adapterSection
-            systemSection
             statusSection
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
         .tint(WhiskerPalette.accent)
         .onChange(of: targetAdapter?.id) { adapterDraft = DNSSettingsDraft() }
-        .onChange(of: systemServiceIDs) {
-            systemConfirmation = nil
-            if let specifiedAdapterID, !systemServiceIDs.contains(specifiedAdapterID) {
+        .onChange(of: eligibleServices.map(\.id)) {
+            if let specifiedAdapterID, !eligibleServices.contains(where: { $0.id == specifiedAdapterID }) {
                 self.specifiedAdapterID = nil
             }
         }
-        .onChange(of: systemDraft) { systemConfirmation = nil }
     }
 
     private var adapterSection: some View {
-        Section(specifiedAdapterID == nil ? "当前网卡" : "指定网卡") {
-            if !otherAdapters.isEmpty || specifiedAdapterID != nil {
+        Section {
+            if !eligibleServices.isEmpty {
                 LabeledContent("目标网卡") {
-                    nativeSelector(title: specifiedAdapterID == nil ? "当前网卡" : targetAdapter?.name ?? "网卡不可用",
-                                   accessibilityLabel: "目标网卡", items: adapterItems, id: "dns-adapter-target")
-                        .disabled(model.isWriting)
+                    if otherAdapters.isEmpty, let targetAdapter {
+                        Text(adapterLabel(targetAdapter))
+                            .foregroundStyle(.secondary)
+                            .frame(minHeight: rowHeight)
+                    } else {
+                        nativeSelector(title: targetAdapter.map(adapterLabel) ?? "选择网卡",
+                                       accessibilityLabel: "目标网卡", items: adapterItems, id: "dns-adapter-target")
+                            .help(targetAdapter.map(adapterLabel) ?? "选择要配置的网卡")
+                            .disabled(model.isWriting)
+                    }
                 }
             }
-            configurationStatus(for: adapterServices, empty: "未识别到可配置的网卡")
-            editor(draft: $adapterDraft, services: adapterServices, id: "dns-adapter")
+            configurationStatus
+            editor
+        } header: {
+            Text(specifiedAdapterID == nil ? "当前网卡" : "指定网卡")
+        } footer: {
             if let targetAdapter {
                 HStack {
                     Spacer()
-                    Button("应用", action: applyAdapter)
-                        .disabled(!canApply(adapterDraft.action, to: [targetAdapter]))
+                    Button("应用") { applyAdapter(expectedServiceID: targetAdapter.id) }
+                        .disabled(!canApply(adapterDraft.action, to: targetAdapter))
                         .accessibilityIdentifier("dns-adapter-apply")
                 }
-            }
-        }
-    }
-
-    private var systemSection: some View {
-        Section("系统 DNS") {
-            configurationStatus(for: eligibleServices, empty: "当前网络位置没有可配置的服务")
-            editor(draft: $systemDraft, services: eligibleServices, id: "dns-system")
-            if !eligibleServices.isEmpty {
-                if let confirmation = systemConfirmation {
-                    confirmationRow(confirmation)
-                } else {
-                    DisclosureGroup("作用范围（\(eligibleServices.count) 个服务）", isExpanded: $showsSystemScope) {
-                        scopeNames
-                            .padding(.top, 2)
-                    }
-                    .help("仅应用到当前网络位置中可配置 DNS 的已启用网络服务。")
-                    .accessibilityIdentifier("dns-system-scope")
-                    HStack {
-                        Spacer()
-                        Button("应用到 \(eligibleServices.count) 个服务", action: prepareSystemWrite)
-                            .disabled(!canApply(systemDraft.action, to: eligibleServices))
-                            .accessibilityIdentifier("dns-system-apply")
-                    }
-                }
+                .font(.body)
+                .controlSize(.regular)
             }
         }
     }
@@ -118,7 +99,7 @@ struct DNSSettingsPage: View {
     }
 
     private var adapterItems: [NativeMenuItem] {
-        [.action(title: "当前网卡", isSelected: specifiedAdapterID == nil) {
+        [.action(title: "当前网卡", subtitle: currentAdapter.map(adapterLabel), isSelected: specifiedAdapterID == nil) {
             specifiedAdapterID = nil
         }] + otherAdapters.map { service in
             .action(title: service.name, subtitle: service.interfaceName, isSelected: service.id == specifiedAdapterID) {
@@ -127,80 +108,63 @@ struct DNSSettingsPage: View {
         }
     }
 
-    private var scopeNames: some View {
-        Text(eligibleServices.map(\.name).joined(separator: "、"))
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityIdentifier("dns-system-scope-names")
+    private func adapterLabel(_ service: NetworkServiceInfo) -> String {
+        guard !service.interfaceName.isEmpty, service.interfaceName != "—" else { return service.name }
+        return service.name + " · " + service.interfaceName
     }
 
-    private func confirmationRow(_ confirmation: SystemConfirmation) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("确认应用到以下 \(eligibleServices.count) 个服务")
-                .font(.callout.weight(.medium))
-                .accessibilityIdentifier("dns-system-confirmation")
-            scopeNames
-            HStack {
-                Spacer()
-                Button("取消") { systemConfirmation = nil }
-                    .keyboardShortcut(.cancelAction)
-                Button("确认应用") {
-                    guard !model.isWriting, confirmation.serviceIDs == systemServiceIDs else { return }
-                    systemConfirmation = nil
-                    Task { await model.writeSystemDNS(confirmation.action, expectedServiceIDs: confirmation.serviceIDs) }
-                }
-                .disabled(model.isWriting || confirmation.serviceIDs != systemServiceIDs)
-                .accessibilityIdentifier("dns-system-confirm")
-            }
-        }
-    }
-
-    private func configurationStatus(for services: [NetworkServiceInfo], empty: String) -> some View {
+    private var configurationStatus: some View {
         LabeledContent("当前配置") {
-            Text(status(for: services, empty: empty))
+            Text(configurationSummary)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.trailing)
                 .textSelection(.enabled)
+                .frame(minHeight: rowHeight)
+                .accessibilityIdentifier("dns-adapter-current")
         }
     }
 
-    private func status(for services: [NetworkServiceInfo], empty: String) -> String {
-        guard !services.isEmpty else { return model.isLoadingConfiguration ? "正在读取…" : empty }
-        guard let servers = commonServers(in: services) else { return "各服务配置不同" }
+    private var configurationSummary: String {
+        guard let servers = targetAdapter?.manualServers else {
+            return model.isLoadingConfiguration ? "正在读取…" : "未识别到可配置的网卡"
+        }
         return DNSWriteAction.allCases.first { $0.manualServers == servers }?.presetTitle
             ?? servers.joined(separator: "、")
     }
 
-    @ViewBuilder private func editor(draft: Binding<DNSSettingsDraft>, services: [NetworkServiceInfo], id: String) -> some View {
-        let saved = commonServers(in: services)
+    @ViewBuilder private var editor: some View {
+        let target = targetAdapter
+        let saved = target?.manualServers
         let savedPreset = saved.flatMap { servers in DNSWriteAction.allCases.first { $0.manualServers == servers } }
-        let visibleChoice = draft.wrappedValue.selection
+        let visibleChoice = adapterDraft.selection
             ?? saved.map { _ in savedPreset.map(DNSSettingsDraft.Selection.preset) ?? .custom }
-        let items = dnsPresetItems(selectedAction: visibleChoice?.preset, isEnabled: !services.isEmpty) { action in
-            draft.wrappedValue.selection = .preset(action)
+        let items = dnsPresetItems(selectedAction: visibleChoice?.preset, isEnabled: target != nil) { action in
+            guard targetAdapter?.id == target?.id else { return }
+            adapterDraft.selection = .preset(action)
         } + [.separator, .action(title: "自定义", subtitle: "手动输入 IPv4 或 IPv6 地址",
-                                 isEnabled: !services.isEmpty, isSelected: visibleChoice == .custom) {
-            if draft.wrappedValue.customText.isEmpty { draft.wrappedValue.customText = saved?.joined(separator: ", ") ?? "" }
-            draft.wrappedValue.selection = .custom
+                                 isEnabled: target != nil, isSelected: visibleChoice == .custom) {
+            guard targetAdapter?.id == target?.id else { return }
+            if adapterDraft.customText.isEmpty { adapterDraft.customText = saved?.joined(separator: ", ") ?? "" }
+            adapterDraft.selection = .custom
         }]
 
         LabeledContent("DNS 预设") {
-            nativeSelector(title: draft.wrappedValue.selection?.title ?? "选择预设",
-                           accessibilityLabel: id == "dns-system" ? "系统 DNS 预设" : "网卡 DNS 预设",
-                           items: items, id: id + "-preset")
-                .disabled(services.isEmpty || model.isWriting)
+            nativeSelector(title: adapterDraft.selection?.title ?? "选择预设",
+                           accessibilityLabel: "网卡 DNS 预设", items: items, id: "dns-adapter-preset")
+                .disabled(target == nil || model.isWriting)
         }
-        if draft.wrappedValue.selection == .custom {
+        if adapterDraft.selection == .custom {
             LabeledContent("DNS 地址") {
-                TextField("IPv4 或 IPv6，用逗号分隔", text: draft.customText, axis: .vertical)
+                TextField("IPv4 或 IPv6，用逗号分隔", text: $adapterDraft.customText, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .fontDesign(.monospaced)
                     .lineLimit(1...3)
                     .frame(maxWidth: 340)
-                    .disabled(services.isEmpty || model.isWriting)
-                    .accessibilityIdentifier(id + "-addresses")
+                    .frame(minHeight: rowHeight)
+                    .disabled(target == nil || model.isWriting)
+                    .accessibilityIdentifier("dns-adapter-addresses")
             }
-            if draft.wrappedValue.hasInvalidCustomAddresses {
+            if adapterDraft.hasInvalidCustomAddresses {
                 Label("请输入有效的 IPv4 或 IPv6 地址。", systemImage: "exclamationmark.circle")
                     .foregroundStyle(.red)
                     .font(.callout)
@@ -210,41 +174,27 @@ struct DNSSettingsPage: View {
 
     private func nativeSelector(title: String, accessibilityLabel: String, items: [NativeMenuItem], id: String) -> some View {
         NativeMenuButton(title: title, systemImage: "chevron.down", accessibilityLabel: accessibilityLabel, items: items)
-            .frame(width: 176, height: 26)
+            .frame(width: 176, height: rowHeight)
             .padding(.horizontal, 6)
             .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
             .accessibilityIdentifier(id)
     }
 
-    private func commonServers(in services: [NetworkServiceInfo]) -> [String]? {
-        guard let first = services.first?.manualServers, services.allSatisfy({ $0.manualServers == first }) else { return nil }
-        return first
-    }
-
-    private func canApply(_ action: DNSWriteAction?, to services: [NetworkServiceInfo]) -> Bool {
-        guard !model.isWriting, !services.isEmpty, let action,
+    private func canApply(_ action: DNSWriteAction?, to service: NetworkServiceInfo) -> Bool {
+        guard !model.isWriting, let action,
               let servers = try? action.validatedManualServers() else { return false }
-        return services.contains { $0.manualServers != servers }
+        return service.manualServers != servers
     }
 
-    private func applyAdapter() {
-        guard let service = targetAdapter, let action = adapterDraft.action, canApply(action, to: [service]) else { return }
+    private func applyAdapter(expectedServiceID: String) {
+        guard let service = targetAdapter, service.id == expectedServiceID,
+              let action = adapterDraft.action, canApply(action, to: service) else { return }
         if specifiedAdapterID == nil {
             Task { await model.writeCurrentAdapterDNS(action, expectedServiceID: service.id) }
         } else {
             model.selectedServiceID = service.id
             Task { await model.writeDNS(action, expectedServiceID: service.id) }
         }
-    }
-
-    private func prepareSystemWrite() {
-        guard let action = systemDraft.action, canApply(action, to: eligibleServices) else { return }
-        systemConfirmation = SystemConfirmation(action: action, serviceIDs: systemServiceIDs)
-    }
-
-    private struct SystemConfirmation {
-        let action: DNSWriteAction
-        let serviceIDs: [String]
     }
 }
 

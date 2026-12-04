@@ -41,7 +41,6 @@ private actor ModelConfigurationProvider: DNSConfigurationProviding {
     private(set) var reads = 0
     private(set) var writes = 0
     private(set) var writtenServiceID: String?
-    private(set) var writtenSystemServiceIDs: [String]?
     init(server: String = "192.0.2.53") { snapshot = Self.makeSnapshot(server) }
     static func makeSnapshot(_ server: String) -> DNSConfigurationSnapshot {
         DNSConfigurationSnapshot(
@@ -82,11 +81,6 @@ private actor ModelConfigurationProvider: DNSConfigurationProviding {
         return await write(serviceID: serviceID, action: action)
     }
 
-    func writeSystem(serviceIDs: [String], action: DNSWriteAction) async -> DNSWriteResult {
-        writes += 1
-        writtenSystemServiceIDs = serviceIDs
-        return .init(status: .applied, message: "已更新", snapshot: snapshot)
-    }
 }
 
 @MainActor
@@ -184,21 +178,21 @@ struct AppModelTests {
         }
     }
 
-    @Test func DNSMenuCannotWriteToReplacementNetworkService() async throws {
+    @Test func DNSSettingsCannotWriteToReplacementNetworkService() async throws {
         try await withStore { store, _ in
             let engine = ControlledQueryEngine()
             let provider = ModelConfigurationProvider()
             let model = AppModel(engine: engine, configurationProvider: provider, store: store)
             await model.refreshConfiguration()
-            let menuServiceID = model.selectedServiceID
-            #expect(menuServiceID == "service-1")
-            // The menu still displays Wi-Fi while a network update selects a new service.
+            let previousServiceID = model.selectedServiceID
+            #expect(previousServiceID == "service-1")
+            // The previous selection is no longer valid after the network services change.
             await provider.setSnapshot(DNSConfigurationSnapshot(
                 services: [NetworkServiceInfo(id: "service-2", name: "Ethernet", interfaceName: "en7")],
                 resolvers: [DNSResolver(id: "default", nameservers: ["192.0.2.53"])]))
             await model.refreshConfiguration()
             #expect(model.selectedServiceID == "service-2")
-            await model.writeDNS(.loopback, expectedServiceID: menuServiceID)
+            await model.writeDNS(.loopback, expectedServiceID: previousServiceID)
             #expect(await provider.writes == 0)
             #expect(model.writeMessage == "网络服务已变化，请重新打开 DNS 设置。")
             #expect(!model.isWriting)
@@ -236,45 +230,60 @@ struct AppModelTests {
         }
     }
 
-    @Test func DNSMenuScopesRejectStaleTargetsAndDoNotChangeEditorSelection() async throws {
+    @Test func DNSMenuWritesOnlyCurrentAdapterAndKeepsEditorSelection() async throws {
         try await withStore { store, _ in
             let provider = ModelConfigurationProvider()
             let engine = ControlledQueryEngine()
             let model = AppModel(engine: engine, configurationProvider: provider, store: store)
             let wifi = NetworkServiceInfo(id: "wifi", name: "Wi-Fi", interfaceName: "en0")
             let lan = NetworkServiceInfo(id: "lan", name: "Ethernet", interfaceName: "en7")
-            await provider.setSnapshot(.init(services: [wifi, lan], resolvers: [], primaryServiceID: wifi.id,
-                                             systemServiceIDs: [wifi.id, lan.id], currentAdapterServiceID: wifi.id))
+            func snapshot(currentID: String?) -> DNSConfigurationSnapshot {
+                .init(services: [wifi, lan], resolvers: [], configurableServiceIDs: [wifi.id, lan.id],
+                      currentAdapterServiceID: currentID)
+            }
+            await provider.setSnapshot(snapshot(currentID: wifi.id))
             await model.refreshConfiguration()
             model.selectedServiceID = lan.id
 
             await model.writeCurrentAdapterDNS(.ali, expectedServiceID: lan.id)
-            await model.writeSystemDNS(.ali, expectedServiceIDs: [wifi.id])
             #expect(await provider.writes == 0)
 
             await model.writeCurrentAdapterDNS(.ali, expectedServiceID: wifi.id)
             #expect(await provider.writes == 1)
             #expect(await provider.writtenServiceID == wifi.id)
-            await model.writeSystemDNS(.cloudflare, expectedServiceIDs: [lan.id, wifi.id])
-            #expect(await provider.writes == 2)
-            #expect(await provider.writtenSystemServiceIDs == [lan.id, wifi.id])
+
+            await provider.setSnapshot(snapshot(currentID: lan.id))
+            await model.writeCurrentAdapterDNS(.cloudflare, expectedServiceID: wifi.id)
+            #expect(await provider.writes == 1)
+            #expect(model.configuration?.currentAdapterService?.id == lan.id)
+
+            await provider.setSnapshot(snapshot(currentID: nil))
+            await model.refreshConfiguration()
+            await model.writeCurrentAdapterDNS(.automatic, expectedServiceID: lan.id)
+            #expect(await provider.writes == 1)
             #expect(model.selectedServiceID == lan.id)
             #expect(await engine.calls.isEmpty)
         }
     }
 
-    @Test func DNSMenuWithMatchingServiceCanWrite() async throws {
+    @Test func DNSSettingsCanWriteSelectedAdapter() async throws {
         try await withStore { store, _ in
             let provider = ModelConfigurationProvider()
             let model = AppModel(engine: ControlledQueryEngine(), configurationProvider: provider, store: store)
+            let wifi = NetworkServiceInfo(id: "wifi", name: "Wi-Fi", interfaceName: "en0")
+            let lan = NetworkServiceInfo(id: "lan", name: "Ethernet", interfaceName: "en7")
+            await provider.setSnapshot(.init(services: [wifi, lan], resolvers: [], currentAdapterServiceID: wifi.id))
             await model.refreshConfiguration()
-            await model.writeDNS(.loopback, expectedServiceID: model.selectedServiceID)
+            #expect(model.selectedServiceID == wifi.id)
+            model.selectedServiceID = lan.id
+            await model.writeDNS(.loopback, expectedServiceID: lan.id)
             #expect(await provider.writes == 1)
+            #expect(await provider.writtenServiceID == lan.id)
             #expect(model.writeMessage == "已更新")
         }
     }
 
-    @Test func DNSMenuCannotWriteMissingServiceEvenIfSelectionStillMatches() async throws {
+    @Test func DNSSettingsCannotWriteMissingServiceEvenIfSelectionStillMatches() async throws {
         try await withStore { store, _ in
             let provider = ModelConfigurationProvider()
             let model = AppModel(engine: ControlledQueryEngine(), configurationProvider: provider, store: store)

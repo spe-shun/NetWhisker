@@ -52,10 +52,11 @@ struct MenuConsole: View {
             .frame(height: Self.trafficHeight)
             Divider().padding(.horizontal, horizontalInset)
             if dashboard.environmentEnabled {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: MenuConnectionRow.spacing) {
                     MenuConnectionSummary(details: dashboard.menuConnectionDetails,
-                                          isLoading: dashboard.isLoadingMenuConnection, width: size.width)
-                    dnsControls.frame(height: 26)
+                                          isLoading: dashboard.isLoadingMenuConnection, width: size.width,
+                                          openMain: openMain)
+                    dnsControls.frame(height: MenuConnectionRow.height)
                 }
                 .padding(.horizontal, horizontalInset)
                 .frame(height: Self.connectionHeight)
@@ -69,19 +70,11 @@ struct MenuConsole: View {
 
     private var dnsControls: some View {
         HStack(spacing: 7) {
-            QuickDNSRow(model: model, alignsWithAddresses: dashboard.environmentEnabled, openSettings: openDNSSettings)
-            Divider().frame(height: 14).accessibilityHidden(true)
-            Button(action: openMain) {
-                Image(systemName: "arrow.up.right.square")
-                    .font(.system(size: 14, weight: .medium))
-                    .frame(width: 24, height: 26)
-                    .contentShape(Rectangle())
+            QuickDNSRow(model: model, dashboard: dashboard, openSettings: openDNSSettings)
+            if !dashboard.environmentEnabled {
+                Divider().frame(height: 14).accessibilityHidden(true)
+                MenuOpenWindowButton(action: openMain)
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .accessibilityLabel("打开主窗口")
-            .accessibilityIdentifier("menu-open-app")
-            .help("打开 NetWhisker 主窗口")
         }
     }
 
@@ -97,6 +90,11 @@ struct MenuConsole: View {
     }
 }
 
+enum MenuConnectionRow {
+    static let height: CGFloat = 24
+    static let spacing: CGFloat = 3
+}
+
 struct MenuAddressLabel: View {
     let title: String
 
@@ -110,16 +108,23 @@ struct MenuAddressLabel: View {
 
 private struct QuickDNSRow: View {
     let model: AppModel
-    let alignsWithAddresses: Bool
+    let dashboard: NetworkDashboardModel
     let openSettings: () -> Void
     @State private var writeFeedback: String?
     @State private var showsFeedback = false
 
     private var addresses: [String] { model.configuration?.defaultDNSServers ?? [] }
 
+    private var currentAdapter: NetworkServiceInfo? {
+        guard model.configurationError == nil, let service = model.configuration?.currentAdapterService else { return nil }
+        if dashboard.environmentEnabled, let connection = dashboard.menuConnectionDetails,
+           connection.interfaceName != service.interfaceName { return nil }
+        return service
+    }
+
     var body: some View {
         HStack(spacing: 8) {
-            if alignsWithAddresses {
+            if dashboard.environmentEnabled {
                 MenuAddressLabel(title: "DNS")
             } else {
                 Label("DNS", systemImage: "point.3.connected.trianglepath.dotted")
@@ -141,16 +146,15 @@ private struct QuickDNSRow: View {
                         Text(feedback).font(.callout).textSelection(.enabled).padding(12).frame(maxWidth: 300)
                     }
                 }
-                NativeMenuButton(systemImage: "arrow.left.arrow.right", accessibilityLabel: "切换当前网络 DNS",
+                NativeMenuButton(systemImage: "arrow.left.arrow.right", accessibilityLabel: "切换当前网卡的 DNS",
                                  items: menuItems)
-                    .frame(width: 26, height: 26)
-                    .background(WhiskerPalette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                    .frame(width: MenuConnectionRow.height, height: MenuConnectionRow.height)
                     .accessibilityIdentifier("menu-dns-switch")
                     .disabled(model.isWriting)
-                    .help("切换当前网卡或系统 DNS")
+                    .help("切换当前网卡的 DNS")
             }
         }
-        .onChange(of: model.configuration?.currentAdapterService?.id) {
+        .onChange(of: currentAdapter?.id) {
             writeFeedback = nil
             showsFeedback = false
         }
@@ -190,32 +194,30 @@ private struct QuickDNSRow: View {
     }
 
     private var menuItems: [NativeMenuItem] {
-        let adapter = model.configuration?.currentAdapterService
-        let services = model.configuration?.systemServices ?? []
-        let serviceIDs = services.map(\.id)
-        let adapterItems = adapter.map { service in
-            dnsPresetItems(for: [service]) { action in
-                write { await model.writeCurrentAdapterDNS(action, expectedServiceID: service.id) }
+        var items: [NativeMenuItem]
+        if let service = currentAdapter {
+            let selected = DNSWriteAction.allCases.first { $0.manualServers == service.manualServers }
+            items = dnsPresetItems(selectedAction: selected) { action in
+                write(action, serviceID: service.id)
             }
-        } ?? []
-        let systemItems = dnsPresetItems(for: services) { action in
-            write { await model.writeSystemDNS(action, expectedServiceIDs: serviceIDs) }
+        } else {
+            items = [.label(title: model.isLoadingConfiguration ? "正在读取网卡…" : "未识别到可配置的当前网卡")]
         }
-        return [
-            .submenu(title: "当前网卡", subtitle: adapter == nil ? "未确定可配置的网卡" : "仅应用到当前网卡",
-                     isEnabled: adapter != nil, items: adapterItems),
-            .submenu(title: "系统 DNS", subtitle: services.isEmpty ? "没有可配置的网络服务" : "当前网络位置 · \(services.count) 个服务",
-                     isEnabled: !services.isEmpty, items: systemItems),
+        return items + [
             .separator,
             .action(title: "DNS 配置…", systemImage: "slider.horizontal.3") { openSettings() }
         ]
     }
 
-    private func write(_ apply: @escaping @MainActor () async -> Void) {
+    private func write(_ action: DNSWriteAction, serviceID: String) {
         writeFeedback = nil
         showsFeedback = false
         Task {
-            await apply()
+            guard currentAdapter?.id == serviceID else {
+                writeFeedback = DNSConfigurationError.adapterChanged.localizedDescription
+                return
+            }
+            await model.writeCurrentAdapterDNS(action, expectedServiceID: serviceID)
             writeFeedback = model.writeMessage
         }
     }

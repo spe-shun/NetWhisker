@@ -2,9 +2,9 @@
 r"""Read CPU/RSS for this repository's running app; never launch it or operate its UI.
 
 Example:
-  python3 /Users/shun/project/github/spe-shun/NetWhisker/scripts/sample-performance.py \
+  python3 scripts/sample-performance.py \
     --pid 12345 --duration 60 --interval 0.5 \
-    --output-dir /Users/shun/project/github/spe-shun/NetWhisker/build/performance/after-idle \
+    --output-dir build/performance/after-idle \
     --footprint
 
 Use separate output directories for idle, expanded results and editor runs.

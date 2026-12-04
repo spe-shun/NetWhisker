@@ -234,23 +234,18 @@ public struct DomainRow: Identifiable, Sendable {
         }
         if changed || configuration?.fingerprint != fingerprint { persistQueriesIfPresent() }
         configuration = snapshot
-        if !snapshot.services.contains(where: { $0.id == selectedServiceID }) {
-            selectedServiceID = snapshot.primaryService?.id ?? snapshot.services.first(where: { $0.isEnabled })?.id ?? snapshot.services.first?.id ?? ""
+        if !snapshot.configurableServices.contains(where: { $0.id == selectedServiceID }) {
+            selectedServiceID = snapshot.currentAdapterService?.id ?? snapshot.configurableServices.first?.id ?? ""
         }
     }
     public func writeDNS(_ action: DNSWriteAction, expectedServiceID: String? = nil) async {
         guard dnsEnabled, !isWriting else { return }
-        if let expectedServiceID,
-           expectedServiceID != selectedServiceID || configuration?.services.contains(where: { $0.id == expectedServiceID }) != true {
+        let serviceID = expectedServiceID ?? selectedServiceID
+        guard serviceID == selectedServiceID, configurationError == nil,
+              configuration?.configurableServices.contains(where: { $0.id == serviceID }) == true else {
             writeMessage = "网络服务已变化，请重新打开 DNS 设置。"
             return
         }
-        guard let currentConfiguration = configuration, !selectedServiceID.isEmpty else { return }
-        guard currentConfiguration.services.contains(where: { $0.id == selectedServiceID }) else {
-            writeMessage = "网络服务已变化，请重新打开 DNS 设置。"
-            return
-        }
-        let serviceID = selectedServiceID
         await applyDNS {
             await configurationProvider.write(serviceID: serviceID, action: action)
         }
@@ -269,24 +264,12 @@ public struct DomainRow: Identifiable, Sendable {
 
     public func writeCurrentAdapterDNS(_ action: DNSWriteAction, expectedServiceID: String) async {
         guard dnsEnabled, !isWriting else { return }
-        guard configuration?.currentAdapterService?.id == expectedServiceID else {
+        guard configurationError == nil, configuration?.currentAdapterService?.id == expectedServiceID else {
             writeMessage = "当前网卡已变化，请重新选择 DNS 预设。"
             return
         }
         await applyDNS(missingReadbackMessage: "无法确认当前网卡的 DNS 配置。请刷新配置。") {
             await configurationProvider.writeCurrentAdapter(serviceID: expectedServiceID, action: action)
-        }
-    }
-
-    public func writeSystemDNS(_ action: DNSWriteAction, expectedServiceIDs: [String]) async {
-        guard dnsEnabled, !isWriting else { return }
-        guard let configuration, !expectedServiceIDs.isEmpty,
-              configuration.systemServices.map(\.id).sorted() == expectedServiceIDs.sorted() else {
-            writeMessage = "系统 DNS 的目标服务已变化，请重新选择 DNS 预设。"
-            return
-        }
-        await applyDNS {
-            await configurationProvider.writeSystem(serviceIDs: expectedServiceIDs, action: action)
         }
     }
 

@@ -6,14 +6,14 @@ struct MenuConnectionSummary: View {
     let details: MenuConnectionDetails?
     let isLoading: Bool
     let width: CGFloat
+    let openMain: () -> Void
     @State private var copiedAddress: String?
 
     private let expensiveHelp = "系统标记为高成本网络，例如蜂窝网络或个人热点。"
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: MenuConnectionRow.spacing) {
             connectionRow
-                .frame(minHeight: 20)
             addressRow("IPv4", addresses: details?.ipv4 ?? [], identifier: "menu-ipv4")
             addressRow("IPv6", addresses: details?.ipv6 ?? [], identifier: "menu-ipv6")
         }
@@ -35,7 +35,7 @@ struct MenuConnectionSummary: View {
                     Image(systemName: details.kind.symbol)
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
-                    Text(details.kind.title).fontWeight(.medium).fixedSize()
+                    Text(details.kind.title).fontWeight(.medium).layoutPriority(1)
                     Text(verbatim: details.interfaceName).font(.caption.monospaced())
                         .foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -58,7 +58,9 @@ struct MenuConnectionSummary: View {
             if let details {
                 let value = details.linkMegabitsPerSecond.map(linkRate)
                 HStack(spacing: 4) {
-                    Text("链路").foregroundStyle(.secondary)
+                    if width >= 270 {
+                        Text("链路").foregroundStyle(.secondary)
+                    }
                     Text(value ?? "—").monospacedDigit()
                 }
                 .fixedSize()
@@ -68,9 +70,11 @@ struct MenuConnectionSummary: View {
                 .accessibilityLabel("链路速率，\(value ?? "未提供")")
                 .accessibilityIdentifier("menu-link-rate")
             }
+            MenuOpenWindowButton(action: openMain)
         }
         .font(.callout)
         .lineLimit(1)
+        .frame(height: MenuConnectionRow.height)
     }
 
     private func addressRow(_ title: String, addresses: [String], identifier: String) -> some View {
@@ -112,7 +116,7 @@ struct MenuConnectionSummary: View {
                     .accessibilityIdentifier(identifier + "-address")
             }
         }
-        .frame(minHeight: 18)
+        .frame(height: MenuConnectionRow.height)
     }
 
     private func plainAddresses(_ addresses: [String]) -> [String] {
@@ -131,7 +135,7 @@ struct MenuConnectionSummary: View {
         } label: {
             Image(systemName: copied ? "checkmark" : "doc.on.doc")
                 .font(.system(size: 11, weight: .medium))
-                .frame(width: 20, height: 18)
+                .frame(width: MenuConnectionRow.height, height: MenuConnectionRow.height)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -158,6 +162,24 @@ struct MenuConnectionSummary: View {
         let isGigabit = megabits >= 1_000
         let value = megabits / (isGigabit ? 1_000 : 1)
         return value.formatted(.number.precision(.fractionLength(0...2))) + (isGigabit ? " Gbps" : " Mbps")
+    }
+}
+
+struct MenuOpenWindowButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "arrow.up.right.square")
+                .font(.system(size: 14, weight: .medium))
+                .frame(width: MenuConnectionRow.height, height: MenuConnectionRow.height)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .accessibilityLabel("打开主窗口")
+        .accessibilityIdentifier("menu-open-app")
+        .help("打开 NetWhisker 主窗口")
     }
 }
 

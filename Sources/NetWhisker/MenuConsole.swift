@@ -3,10 +3,12 @@ import NetWhiskerCore
 import SwiftUI
 
 struct MenuConsole: View {
-    private static let connectionHeight: CGFloat = 92
+    private static let trafficHeight: CGFloat = 63
+    private static let connectionHeight: CGFloat = 110
+    private static let dnsHeight: CGFloat = 48
 
     static func preferredSize(showsConnection: Bool) -> CGSize {
-        CGSize(width: 360, height: showsConnection ? 113 + connectionHeight : 112)
+        CGSize(width: 360, height: trafficHeight + 1 + (showsConnection ? connectionHeight : dnsHeight))
     }
 
     let model: AppModel
@@ -14,6 +16,8 @@ struct MenuConsole: View {
     let size: CGSize
     let openMain: () -> Void
     let close: () -> Void
+
+    private var horizontalInset: CGFloat { size.width < 300 ? 10 : 14 }
 
     var body: some View {
         Group {
@@ -39,29 +43,44 @@ struct MenuConsole: View {
                     let history = dashboard.menuTrafficHistory
                     if history.count > 1 {
                         MenuTrafficChart(history: history)
-                            .frame(width: min(70, max(24, (size.width - 220) / 2)))
+                            .frame(width: min(88, max(24, (size.width - 188) / 2)))
                     }
                 }
-                Button(action: openMain) {
-                    Image(systemName: "macwindow")
-                        .frame(width: 24, height: 26).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).foregroundStyle(.secondary)
-                .accessibilityLabel("打开 NetWhisker").accessibilityIdentifier("menu-open-app")
-                .help("打开 NetWhisker")
             }
-            .padding(.horizontal, size.width < 300 ? 10 : 14)
-            .frame(height: 63)
-            Divider()
-            QuickDNSRow(model: model)
-                .padding(.horizontal, 14)
-                .frame(height: 48)
+            .padding(.horizontal, horizontalInset)
+            .frame(height: Self.trafficHeight)
+            Divider().padding(.horizontal, horizontalInset)
             if dashboard.environmentEnabled {
-                Divider()
-                MenuConnectionSummary(details: dashboard.menuConnectionDetails,
-                                      isLoading: dashboard.isLoadingMenuConnection, width: size.width)
-                    .frame(height: Self.connectionHeight)
+                VStack(alignment: .leading, spacing: 3) {
+                    MenuConnectionSummary(details: dashboard.menuConnectionDetails,
+                                          isLoading: dashboard.isLoadingMenuConnection, width: size.width)
+                    dnsControls.frame(height: 26)
+                }
+                .padding(.horizontal, horizontalInset)
+                .frame(height: Self.connectionHeight)
+            } else {
+                dnsControls
+                    .padding(.horizontal, horizontalInset)
+                    .frame(height: Self.dnsHeight)
             }
+        }
+    }
+
+    private var dnsControls: some View {
+        HStack(spacing: 7) {
+            QuickDNSRow(model: model, alignsWithAddresses: dashboard.environmentEnabled)
+            Divider().frame(height: 14).accessibilityHidden(true)
+            Button(action: openMain) {
+                Image(systemName: "arrow.up.right.square")
+                    .font(.system(size: 14, weight: .medium))
+                    .frame(width: 24, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel("打开主窗口")
+            .accessibilityIdentifier("menu-open-app")
+            .help("打开 NetWhisker 主窗口")
         }
     }
 
@@ -77,8 +96,20 @@ struct MenuConsole: View {
     }
 }
 
+struct MenuAddressLabel: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.secondary)
+            .frame(width: 33, alignment: .leading)
+    }
+}
+
 private struct QuickDNSRow: View {
     let model: AppModel
+    let alignsWithAddresses: Bool
     @State private var writeFeedback: String?
     @State private var showsFeedback = false
 
@@ -86,9 +117,13 @@ private struct QuickDNSRow: View {
     private var primaryService: NetworkServiceInfo? { model.configuration?.primaryService }
 
     var body: some View {
-        HStack(spacing: 7) {
-            Label("DNS", systemImage: "point.3.connected.trianglepath.dotted")
-                .font(.callout.weight(.medium)).fixedSize()
+        HStack(spacing: 8) {
+            if alignsWithAddresses {
+                MenuAddressLabel(title: "DNS")
+            } else {
+                Label("DNS", systemImage: "point.3.connected.trianglepath.dotted")
+                    .font(.callout.weight(.medium)).fixedSize()
+            }
             addressSummary
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("menu-dns-address")
@@ -135,7 +170,7 @@ private struct QuickDNSRow: View {
             ViewThatFits(in: .horizontal) {
                 Text(verbatim: allAddresses).fixedSize()
                 HStack(spacing: 4) {
-                    Text(verbatim: first).lineLimit(1).truncationMode(.middle)
+                    Text(verbatim: first).lineLimit(1).truncationMode(.middle).minimumScaleFactor(0.82)
                     if addresses.count > 1 {
                         Text("+\(addresses.count - 1)").font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary).fixedSize()

@@ -6,17 +6,26 @@ struct MenuConnectionSummary: View {
     let details: MenuConnectionDetails?
     let isLoading: Bool
     let width: CGFloat
+    @State private var copiedAddress: String?
 
     private let expensiveHelp = "系统标记为高成本网络，例如蜂窝网络或个人热点。"
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 3) {
             connectionRow
-            addressRow("IPv4", addresses: details?.ipv4 ?? [], identifier: "menu-ipv4-address")
-            addressRow("IPv6", addresses: details?.ipv6 ?? [], identifier: "menu-ipv6-address")
+                .frame(minHeight: 20)
+            addressRow("IPv4", addresses: details?.ipv4 ?? [], identifier: "menu-ipv4")
+            addressRow("IPv6", addresses: details?.ipv6 ?? [], identifier: "menu-ipv6")
         }
-        .padding(.horizontal, width < 300 ? 10 : 14)
-        .padding(.vertical, 9)
+        .task(id: copiedAddress) { [address = copiedAddress] in
+            guard let address else { return }
+            do {
+                try await Task.sleep(for: .seconds(1.2))
+            } catch {
+                return
+            }
+            if copiedAddress == address { copiedAddress = nil }
+        }
     }
 
     private var connectionRow: some View {
@@ -65,9 +74,9 @@ struct MenuConnectionSummary: View {
     }
 
     private func addressRow(_ title: String, addresses: [String], identifier: String) -> some View {
-        HStack(spacing: 8) {
-            Text(title).font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                .frame(width: 33, alignment: .leading)
+        let addresses = plainAddresses(addresses)
+        return HStack(spacing: 8) {
+            MenuAddressLabel(title: title)
                 .accessibilityHidden(true)
             if let first = addresses.first {
                 HStack(spacing: 5) {
@@ -94,18 +103,50 @@ struct MenuConnectionSummary: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityAddTraits(.isStaticText)
                 .accessibilityLabel("\(title)，\(addresses.joined(separator: "、"))")
-                .accessibilityIdentifier(identifier)
+                .accessibilityIdentifier(identifier + "-address")
+
+                copyButton(title, address: first, identifier: identifier + "-copy")
             } else {
                 Text("—").font(.callout).foregroundStyle(.secondary)
                     .accessibilityLabel("\(title)，未提供")
-                    .accessibilityIdentifier(identifier)
+                    .accessibilityIdentifier(identifier + "-address")
             }
+        }
+        .frame(minHeight: 18)
+    }
+
+    private func plainAddresses(_ addresses: [String]) -> [String] {
+        var seen: Set<String> = []
+        return addresses.compactMap { address in
+            let ip = String(address.prefix { $0 != "/" && $0 != "%" })
+            return !ip.isEmpty && seen.insert(ip).inserted ? ip : nil
         }
     }
 
+    private func copyButton(_ title: String, address: String, identifier: String) -> some View {
+        let copied = copiedAddress == address
+        let label = copied ? "已拷贝 \(title) 地址" : "拷贝 \(title) 地址"
+        return Button {
+            copyAddresses([address])
+        } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .font(.system(size: 11, weight: .medium))
+                .frame(width: 20, height: 18)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(copied ? WhiskerPalette.accent : .secondary)
+        .help(label)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
+    }
+
     private func copyAddresses(_ addresses: [String]) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(addresses.joined(separator: "\n"), forType: .string)
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        if pasteboard.setString(addresses.joined(separator: "\n"), forType: .string) {
+            copiedAddress = addresses.first
+        }
     }
 
     private func connectionHelp(_ details: MenuConnectionDetails) -> String {

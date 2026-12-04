@@ -140,11 +140,11 @@ private struct QuickDNSRow: View {
                         Text(feedback).font(.callout).textSelection(.enabled).padding(12).frame(maxWidth: 300)
                     }
                 }
-                NativeMenuButton(title: "切换", systemImage: "chevron.down", accessibilityLabel: "切换当前网络 DNS",
+                NativeMenuButton(systemImage: "arrow.left.arrow.right", accessibilityLabel: "切换当前网络 DNS",
                                  items: menuItems)
-                    .frame(width: 51, height: 26)
-                    .padding(.leading, 5).padding(.trailing, 2)
+                    .frame(width: 26, height: 26)
                     .background(WhiskerPalette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                    .accessibilityIdentifier("menu-dns-switch")
                     .disabled(primaryService == nil || model.configurationError != nil || model.isWriting)
                     .help(primaryService.map { "切换 " + $0.name + " 的 DNS" } ?? "未能确认当前网络服务")
             }

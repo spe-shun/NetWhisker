@@ -41,6 +41,7 @@ private actor ModelConfigurationProvider: DNSConfigurationProviding {
     private(set) var reads = 0
     private(set) var writes = 0
     private(set) var writtenServiceID: String?
+    private(set) var writtenSystemServiceIDs: [String]?
     init(server: String = "192.0.2.53") { snapshot = Self.makeSnapshot(server) }
     static func makeSnapshot(_ server: String) -> DNSConfigurationSnapshot {
         DNSConfigurationSnapshot(
@@ -74,6 +75,18 @@ private actor ModelConfigurationProvider: DNSConfigurationProviding {
         return await write(serviceID: serviceID, action: action)
     }
 
+    func writeCurrentAdapter(serviceID: String, action: DNSWriteAction) async -> DNSWriteResult {
+        guard snapshot.currentAdapterService?.id == serviceID else {
+            return .init(status: .failed, message: "当前网卡已变化", snapshot: snapshot)
+        }
+        return await write(serviceID: serviceID, action: action)
+    }
+
+    func writeSystem(serviceIDs: [String], action: DNSWriteAction) async -> DNSWriteResult {
+        writes += 1
+        writtenSystemServiceIDs = serviceIDs
+        return .init(status: .applied, message: "已更新", snapshot: snapshot)
+    }
 }
 
 @MainActor
@@ -220,6 +233,33 @@ struct AppModelTests {
             model.dnsEnabled = false
             await model.writePrimaryDNS(.loopback, expectedServiceID: "lan")
             #expect(await provider.writes == 1)
+        }
+    }
+
+    @Test func DNSMenuScopesRejectStaleTargetsAndDoNotChangeEditorSelection() async throws {
+        try await withStore { store, _ in
+            let provider = ModelConfigurationProvider()
+            let engine = ControlledQueryEngine()
+            let model = AppModel(engine: engine, configurationProvider: provider, store: store)
+            let wifi = NetworkServiceInfo(id: "wifi", name: "Wi-Fi", interfaceName: "en0")
+            let lan = NetworkServiceInfo(id: "lan", name: "Ethernet", interfaceName: "en7")
+            await provider.setSnapshot(.init(services: [wifi, lan], resolvers: [], primaryServiceID: wifi.id,
+                                             systemServiceIDs: [wifi.id, lan.id], currentAdapterServiceID: wifi.id))
+            await model.refreshConfiguration()
+            model.selectedServiceID = lan.id
+
+            await model.writeCurrentAdapterDNS(.ali, expectedServiceID: lan.id)
+            await model.writeSystemDNS(.ali, expectedServiceIDs: [wifi.id])
+            #expect(await provider.writes == 0)
+
+            await model.writeCurrentAdapterDNS(.ali, expectedServiceID: wifi.id)
+            #expect(await provider.writes == 1)
+            #expect(await provider.writtenServiceID == wifi.id)
+            await model.writeSystemDNS(.cloudflare, expectedServiceIDs: [lan.id, wifi.id])
+            #expect(await provider.writes == 2)
+            #expect(await provider.writtenSystemServiceIDs == [lan.id, wifi.id])
+            #expect(model.selectedServiceID == lan.id)
+            #expect(await engine.calls.isEmpty)
         }
     }
 

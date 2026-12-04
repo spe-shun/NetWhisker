@@ -15,6 +15,7 @@ struct MenuConsole: View {
     let dashboard: NetworkDashboardModel
     let size: CGSize
     let openMain: () -> Void
+    let openDNSSettings: () -> Void
     let close: () -> Void
 
     private var horizontalInset: CGFloat { size.width < 300 ? 10 : 14 }
@@ -68,7 +69,7 @@ struct MenuConsole: View {
 
     private var dnsControls: some View {
         HStack(spacing: 7) {
-            QuickDNSRow(model: model, alignsWithAddresses: dashboard.environmentEnabled)
+            QuickDNSRow(model: model, alignsWithAddresses: dashboard.environmentEnabled, openSettings: openDNSSettings)
             Divider().frame(height: 14).accessibilityHidden(true)
             Button(action: openMain) {
                 Image(systemName: "arrow.up.right.square")
@@ -110,11 +111,11 @@ struct MenuAddressLabel: View {
 private struct QuickDNSRow: View {
     let model: AppModel
     let alignsWithAddresses: Bool
+    let openSettings: () -> Void
     @State private var writeFeedback: String?
     @State private var showsFeedback = false
 
     private var addresses: [String] { model.configuration?.defaultDNSServers ?? [] }
-    private var primaryService: NetworkServiceInfo? { model.configuration?.primaryService }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -145,11 +146,11 @@ private struct QuickDNSRow: View {
                     .frame(width: 26, height: 26)
                     .background(WhiskerPalette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
                     .accessibilityIdentifier("menu-dns-switch")
-                    .disabled(primaryService == nil || model.configurationError != nil || model.isWriting)
-                    .help(primaryService.map { "切换 " + $0.name + " 的 DNS" } ?? "未能确认当前网络服务")
+                    .disabled(model.isWriting)
+                    .help("切换当前网卡或系统 DNS")
             }
         }
-        .onChange(of: primaryService?.id) {
+        .onChange(of: model.configuration?.currentAdapterService?.id) {
             writeFeedback = nil
             showsFeedback = false
         }
@@ -189,20 +190,32 @@ private struct QuickDNSRow: View {
     }
 
     private var menuItems: [NativeMenuItem] {
-        guard let service = primaryService else { return [] }
-        let serviceName = service.interfaceName.isEmpty ? service.name : service.name + " · " + service.interfaceName
-        var items: [NativeMenuItem] = [.label(title: serviceName)]
-        for address in addresses { items.append(.label(title: "系统 DNS：" + address)) }
-        items.append(.separator)
-        return items + dnsPresetItems(for: service) { action in
-            write(action, serviceID: service.id)
+        let adapter = model.configuration?.currentAdapterService
+        let services = model.configuration?.systemServices ?? []
+        let serviceIDs = services.map(\.id)
+        let adapterItems = adapter.map { service in
+            dnsPresetItems(for: [service]) { action in
+                write { await model.writeCurrentAdapterDNS(action, expectedServiceID: service.id) }
+            }
+        } ?? []
+        let systemItems = dnsPresetItems(for: services) { action in
+            write { await model.writeSystemDNS(action, expectedServiceIDs: serviceIDs) }
         }
+        return [
+            .submenu(title: "当前网卡", subtitle: adapter == nil ? "未确定可配置的网卡" : "仅应用到当前网卡",
+                     isEnabled: adapter != nil, items: adapterItems),
+            .submenu(title: "系统 DNS", subtitle: services.isEmpty ? "没有可配置的网络服务" : "当前网络位置 · \(services.count) 个服务",
+                     isEnabled: !services.isEmpty, items: systemItems),
+            .separator,
+            .action(title: "DNS 配置…", systemImage: "slider.horizontal.3") { openSettings() }
+        ]
     }
 
-    private func write(_ action: DNSWriteAction, serviceID: String) {
+    private func write(_ apply: @escaping @MainActor () async -> Void) {
         writeFeedback = nil
+        showsFeedback = false
         Task {
-            await model.writePrimaryDNS(action, expectedServiceID: serviceID)
+            await apply()
             writeFeedback = model.writeMessage
         }
     }

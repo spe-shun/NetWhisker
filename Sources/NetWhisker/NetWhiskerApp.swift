@@ -251,6 +251,10 @@ import NetWhiskerCore
     private func makeConsole(size: CGSize) -> MenuConsole {
         MenuConsole(model: model, dashboard: dashboard, size: size,
                     openMain: { [weak self] in self?.showManagement() },
+                    openDNSSettings: { [weak self] in
+                        self?.managementNavigation.selection = .dnsSettings
+                        self?.showManagement()
+                    },
                     close: { [weak self] in self?.closePanel() })
     }
 

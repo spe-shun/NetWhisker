@@ -13,9 +13,6 @@ struct DNSPanel: View {
         ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    DNSServiceHeader(model: model)
-                        .padding(18)
-                        .background { MonitorSurface(accent: WhiskerPalette.accent) }
                     querySettings
                     domainList
                 }

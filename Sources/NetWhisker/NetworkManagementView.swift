@@ -7,7 +7,7 @@ import SwiftUI
 }
 
 enum ManagementPage: String, CaseIterable, Identifiable {
-    case overview, environment, traffic, quality, dns, modules, settings
+    case overview, environment, traffic, quality, dns, dnsSettings, modules, settings
 
     var id: Self { self }
 
@@ -18,6 +18,7 @@ enum ManagementPage: String, CaseIterable, Identifiable {
         case .traffic: "实时网速"
         case .quality: "目标可用性"
         case .dns: "DNS 工具"
+        case .dnsSettings: "DNS 配置"
         case .modules: "模块管理"
         case .settings: "通用设置"
         }
@@ -30,6 +31,7 @@ enum ManagementPage: String, CaseIterable, Identifiable {
         case .traffic: "arrow.up.arrow.down"
         case .quality: "waveform.path.ecg"
         case .dns: "point.3.connected.trianglepath.dotted"
+        case .dnsSettings: "slider.horizontal.3"
         case .modules: "square.stack.3d.up.fill"
         case .settings: "gearshape.fill"
         }
@@ -41,7 +43,7 @@ enum ManagementPage: String, CaseIterable, Identifiable {
         case .environment: WhiskerPalette.accent
         case .traffic: WhiskerPalette.accent
         case .quality: WhiskerPalette.accent
-        case .dns: .secondary
+        case .dns, .dnsSettings: .secondary
         case .modules: .secondary
         case .settings: .gray
         }
@@ -57,63 +59,66 @@ struct NetworkManagementView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $navigation.selection) {
-                HStack(spacing: 8) {
-                    WhiskerBadge(size: 28)
-                    Text("NetWhisker").font(.system(size: 16, weight: .semibold, design: .rounded))
-                }
-                .accessibilityLabel("NetWhisker 巡网猫")
-                .selectionDisabled()
-                .padding(.vertical, 5)
-                Section("监控") {
-                    ForEach([ManagementPage.overview, .traffic, .environment]) { sidebarItem($0) }
-                }
-                Section("工具") {
-                    sidebarItem(.quality)
-                    sidebarItem(.dns)
-                }
-                Section("设置") {
-                    sidebarItem(.modules)
-                    sidebarItem(.settings)
-                }
-            }
-            .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 164, ideal: 195, max: 245)
+            sidebar
         } detail: {
             detail
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .navigationTitle(navigation.selection.title)
                 .toolbar {
-                    if navigation.selection == .overview {
-                        ToolbarItem(placement: .primaryAction) {
-                            Button("管理模块", systemImage: "slider.horizontal.3") { navigation.selection = .modules }
-                                .help("管理网络模块")
-                        }
-                    } else if navigation.selection == .environment && dashboard.environmentEnabled {
-                        ToolbarItem(placement: .primaryAction) {
-                            Button("刷新网络环境", systemImage: "arrow.clockwise") { dashboard.refreshEnvironment() }
-                                .disabled(dashboard.environmentInspector.isLoading)
-                                .help("重新读取本机网络环境").accessibilityIdentifier("environment-refresh")
-                        }
-                    } else if navigation.selection == .dns {
-                        ToolbarItem(placement: .primaryAction) {
-                            Button("IP 归属地设置", systemImage: "key") { navigation.selection = .settings }
-                                .help("配置 IP 归属地账号").accessibilityIdentifier("location-settings")
-                        }
-                        if model.dnsEnabled {
-                            ToolbarItem(placement: .primaryAction) {
-                                Button("刷新配置", systemImage: "arrow.clockwise") {
-                                    Task { await model.refreshConfiguration() }
-                                }
-                                .disabled(model.isLoadingConfiguration || model.isWriting)
-                                .help("重新读取系统 DNS 配置")
-                            }
-                        }
-                    }
+                    ToolbarItem(placement: .primaryAction) { toolbarAction }
                 }
         }
         .navigationSplitViewStyle(.balanced)
         .frame(minWidth: 680, minHeight: 460)
+    }
+
+    private var sidebar: some View {
+        List(selection: $navigation.selection) {
+            HStack(spacing: 8) {
+                WhiskerBadge(size: 28)
+                Text("NetWhisker").font(.system(size: 16, weight: .semibold, design: .rounded))
+            }
+            .accessibilityLabel("NetWhisker 巡网猫")
+            .selectionDisabled()
+            .padding(.vertical, 5)
+            Section("监控") {
+                ForEach([ManagementPage.overview, .traffic, .environment]) { sidebarItem($0) }
+            }
+            Section("工具") {
+                sidebarItem(.quality)
+                sidebarItem(.dns)
+                sidebarItem(.dnsSettings)
+            }
+            Section("设置") {
+                sidebarItem(.modules)
+                sidebarItem(.settings)
+            }
+        }
+        .listStyle(.sidebar)
+        .navigationSplitViewColumnWidth(min: 164, ideal: 195, max: 245)
+    }
+
+    @ViewBuilder private var toolbarAction: some View {
+        switch navigation.selection {
+        case .overview:
+            Button("管理模块", systemImage: "slider.horizontal.3") { navigation.selection = .modules }
+                .help("管理网络模块")
+        case .environment where dashboard.environmentEnabled:
+            Button("刷新网络环境", systemImage: "arrow.clockwise") { dashboard.refreshEnvironment() }
+                .disabled(dashboard.environmentInspector.isLoading)
+                .help("重新读取本机网络环境").accessibilityIdentifier("environment-refresh")
+        case .dns:
+            Button("IP 归属地设置", systemImage: "key") { navigation.selection = .settings }
+                .help("配置 IP 归属地账号").accessibilityIdentifier("location-settings")
+        case .dnsSettings where model.dnsEnabled:
+            Button("刷新配置", systemImage: "arrow.clockwise") {
+                Task { await model.refreshConfiguration() }
+            }
+            .disabled(model.isLoadingConfiguration || model.isWriting)
+            .help("重新读取网络服务的 DNS 配置")
+        default:
+            EmptyView()
+        }
     }
 
     private func sidebarItem(_ page: ManagementPage) -> some View {
@@ -142,6 +147,9 @@ struct NetworkManagementView: View {
                 DNSPanel(model: model)
                     .onAppear { model.refreshPresentationDate() }
             } else { disabledPage(.dns) { model.dnsEnabled = true } }
+        case .dnsSettings:
+            if model.dnsEnabled { DNSSettingsPage(model: model) }
+            else { disabledPage(.dnsSettings) { model.dnsEnabled = true } }
         case .modules:
             modulesPage
         case .settings:

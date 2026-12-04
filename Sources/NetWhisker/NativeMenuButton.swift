@@ -3,8 +3,9 @@ import SwiftUI
 
 @MainActor
 enum NativeMenuItem {
-    case action(title: String, systemImage: String? = nil, isEnabled: Bool = true,
+    case action(title: String, subtitle: String? = nil, systemImage: String? = nil, isEnabled: Bool = true,
                 isSelected: Bool = false, handler: @MainActor () -> Void)
+    case submenu(title: String, subtitle: String? = nil, isEnabled: Bool = true, items: [NativeMenuItem])
     case label(title: String)
     case separator
 }
@@ -92,32 +93,9 @@ struct NativeMenuButton: NSViewRepresentable {
 
         private func showMenu(_ sender: NSButton) {
             guard activeMenu == nil, sender.isEnabled, sender.window?.isVisible == true else { return }
-            let menu = NSMenu()
-            menu.autoenablesItems = false
-            let snapshot = items
             handlers.removeAll(keepingCapacity: true)
             selectedHandler = nil
-            for (index, item) in snapshot.enumerated() {
-                let menuItem: NSMenuItem
-                switch item {
-                case let .action(title, systemImage, isEnabled, isSelected, handler):
-                    menuItem = NSMenuItem(title: title, action: #selector(selectItem(_:)), keyEquivalent: "")
-                    menuItem.target = self
-                    menuItem.tag = index
-                    menuItem.isEnabled = isEnabled
-                    menuItem.state = isSelected ? .on : .off
-                    menuItem.image = systemImage.flatMap(MenuSymbols.image(named:))
-                    menuItem.setAccessibilityLabel(title)
-                    if isEnabled { handlers[index] = handler }
-                case .label(let title):
-                    menuItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-                    menuItem.isEnabled = false
-                    menuItem.setAccessibilityLabel(title)
-                case .separator:
-                    menuItem = .separator()
-                }
-                menu.addItem(menuItem)
-            }
+            let menu = makeMenu(items)
             guard !menu.items.isEmpty else { return }
             activeMenu = menu
             // NSMenu posts its normal begin/end tracking notifications. Run the selected
@@ -129,6 +107,47 @@ struct NativeMenuButton: NSViewRepresentable {
             handlers.removeAll(keepingCapacity: true)
             activeMenu = nil
             if let handler { DispatchQueue.main.async { handler() } }
+        }
+
+        private func makeMenu(_ items: [NativeMenuItem], title: String = "", allowsActions: Bool = true) -> NSMenu {
+            let menu = NSMenu(title: title)
+            menu.autoenablesItems = false
+            for item in items {
+                let menuItem: NSMenuItem
+                switch item {
+                case let .action(title, subtitle, systemImage, isEnabled, isSelected, handler):
+                    menuItem = NSMenuItem(title: title, action: #selector(selectItem(_:)), keyEquivalent: "")
+                    menuItem.target = self
+                    menuItem.isEnabled = allowsActions && isEnabled
+                    menuItem.state = isSelected ? .on : .off
+                    menuItem.image = systemImage.flatMap(MenuSymbols.image(named:))
+                    menuItem.subtitle = subtitle
+                    menuItem.setAccessibilityLabel(title)
+                    if let subtitle { menuItem.setAccessibilityHelp(subtitle) }
+                    if menuItem.isEnabled {
+                        // Every action in the menu tree shares this coordinator.
+                        let tag = handlers.count
+                        menuItem.tag = tag
+                        handlers[tag] = handler
+                    }
+                case let .submenu(title, subtitle, isEnabled, children):
+                    menuItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                    let canOpen = allowsActions && isEnabled && !children.isEmpty
+                    menuItem.submenu = makeMenu(children, title: title, allowsActions: canOpen)
+                    menuItem.isEnabled = canOpen
+                    menuItem.subtitle = subtitle
+                    menuItem.setAccessibilityLabel(title)
+                    if let subtitle { menuItem.setAccessibilityHelp(subtitle) }
+                case .label(let title):
+                    menuItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                    menuItem.isEnabled = false
+                    menuItem.setAccessibilityLabel(title)
+                case .separator:
+                    menuItem = .separator()
+                }
+                menu.addItem(menuItem)
+            }
+            return menu
         }
 
         @objc private func selectItem(_ sender: NSMenuItem) {

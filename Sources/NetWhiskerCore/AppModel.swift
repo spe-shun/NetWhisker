@@ -250,7 +250,10 @@ public struct DomainRow: Identifiable, Sendable {
             writeMessage = "网络服务已变化，请重新打开 DNS 设置。"
             return
         }
-        await applyDNS(action, serviceID: selectedServiceID, requirePrimary: false)
+        let serviceID = selectedServiceID
+        await applyDNS {
+            await configurationProvider.write(serviceID: serviceID, action: action)
+        }
     }
 
     public func writePrimaryDNS(_ action: DNSWriteAction, expectedServiceID: String) async {
@@ -259,26 +262,49 @@ public struct DomainRow: Identifiable, Sendable {
             writeMessage = DNSConfigurationError.primaryChanged.localizedDescription
             return
         }
-        await applyDNS(action, serviceID: expectedServiceID, requirePrimary: true)
+        await applyDNS(missingReadbackMessage: "无法确认当前主网络的 DNS 配置。请刷新配置。") {
+            await configurationProvider.writePrimary(serviceID: expectedServiceID, action: action)
+        }
     }
 
-    private func applyDNS(_ action: DNSWriteAction, serviceID: String, requirePrimary: Bool) async {
-        isWriting = true; writeMessage = nil
-        let result = if requirePrimary {
-            await configurationProvider.writePrimary(serviceID: serviceID, action: action)
-        } else {
-            await configurationProvider.write(serviceID: serviceID, action: action)
+    public func writeCurrentAdapterDNS(_ action: DNSWriteAction, expectedServiceID: String) async {
+        guard dnsEnabled, !isWriting else { return }
+        guard configuration?.currentAdapterService?.id == expectedServiceID else {
+            writeMessage = "当前网卡已变化，请重新选择 DNS 预设。"
+            return
         }
+        await applyDNS(missingReadbackMessage: "无法确认当前网卡的 DNS 配置。请刷新配置。") {
+            await configurationProvider.writeCurrentAdapter(serviceID: expectedServiceID, action: action)
+        }
+    }
+
+    public func writeSystemDNS(_ action: DNSWriteAction, expectedServiceIDs: [String]) async {
+        guard dnsEnabled, !isWriting else { return }
+        guard let configuration, !expectedServiceIDs.isEmpty,
+              configuration.systemServices.map(\.id).sorted() == expectedServiceIDs.sorted() else {
+            writeMessage = "系统 DNS 的目标服务已变化，请重新选择 DNS 预设。"
+            return
+        }
+        await applyDNS {
+            await configurationProvider.writeSystem(serviceIDs: expectedServiceIDs, action: action)
+        }
+    }
+
+    private func applyDNS(missingReadbackMessage: String? = nil, write: () async -> DNSWriteResult) async {
+        isWriting = true
+        writeMessage = nil
+        let result = await write()
         // Supersede reads started before this transaction's readback.
         configurationGeneration = UUID(); isLoadingConfiguration = false
         if let snapshot = result.snapshot { accept(snapshot); configurationError = nil }
-        if result.status == .savedButNotApplied || result.status == .verificationFailed || (requirePrimary && result.snapshot == nil) {
+        if result.status == .savedButNotApplied || result.status == .verificationFailed
+            || (missingReadbackMessage != nil && result.snapshot == nil) {
             cancelAll()
             for index in rows.indices where rows[index].result != nil { rows[index].isStale = true }
             persistQueriesIfPresent()
             if result.snapshot == nil {
                 configuration = nil
-                configurationError = requirePrimary ? "无法确认当前主网络的 DNS 配置。请刷新配置。" : "DNS 可能已改变，但回读失败。请刷新配置。"
+                configurationError = missingReadbackMessage ?? "DNS 可能已改变，但回读失败。请刷新配置。"
             }
         }
         writeMessage = result.message

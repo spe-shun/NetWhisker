@@ -57,6 +57,8 @@ public struct DNSConfigurationSnapshot: Sendable, Equatable {
     public let networkSignature: String
     public let primaryInterface: String?
     public let primaryServiceID: String?
+    public let systemServices: [NetworkServiceInfo]
+    public let currentAdapterService: NetworkServiceInfo?
 
     public var primaryService: NetworkServiceInfo? {
         guard let primaryServiceID else { return nil }
@@ -78,11 +80,19 @@ public struct DNSConfigurationSnapshot: Sendable, Equatable {
         }.flatMap(\.nameservers).compactMap { IPAddress($0)?.value }.filter { seen.insert($0).inserted }
     }
 
-    public init(services: [NetworkServiceInfo], resolvers: [DNSResolver], readAt: Date = Date(), networkSignature: String = "", primaryInterface: String? = nil, primaryServiceID: String? = nil) {
+    public init(services: [NetworkServiceInfo], resolvers: [DNSResolver], readAt: Date = Date(), networkSignature: String = "",
+                primaryInterface: String? = nil, primaryServiceID: String? = nil,
+                systemServiceIDs: Set<String>? = nil, currentAdapterServiceID: String? = nil) {
         self.services = services; self.resolvers = resolvers; self.readAt = readAt
         self.networkSignature = networkSignature
         self.primaryInterface = primaryInterface
         self.primaryServiceID = primaryServiceID
+        let writable = services.filter { service in
+            service.isEnabled && (systemServiceIDs?.contains(service.id) ?? service.interfaceName.hasPrefix("en"))
+        }
+        systemServices = writable
+        let adapterID = systemServiceIDs == nil ? currentAdapterServiceID ?? primaryServiceID : currentAdapterServiceID
+        currentAdapterService = writable.first { $0.id == adapterID }
         defaultDNSServers = Self.defaultServers(in: resolvers)
     }
 
@@ -153,15 +163,68 @@ public enum DNSConfigurationParser {
     }
 }
 
-public enum DNSWriteAction: CaseIterable, Sendable, Equatable {
-    case automatic, loopback, dns114
+public enum DNSWriteAction: CaseIterable, Sendable, Hashable {
+    case automatic, loopback, dns114, ali, dnsPod, cloudflare, google, quad9, cloudflareFamily
+    case custom([String])
+
+    public static let allCases: [Self] = [.automatic, .loopback, .dns114, .ali, .dnsPod,
+                                          .cloudflare, .google, .quad9, .cloudflareFamily]
 
     public var manualServers: [String] {
         switch self {
         case .automatic: []
         case .loopback: ["127.0.0.1"]
         case .dns114: ["114.114.114.114"]
+        case .ali: ["223.5.5.5", "223.6.6.6"]
+        case .dnsPod: ["119.29.29.29"]
+        case .cloudflare: ["1.1.1.1", "1.0.0.1"]
+        case .google: ["8.8.8.8", "8.8.4.4"]
+        case .quad9: ["9.9.9.9", "149.112.112.112"]
+        case .cloudflareFamily: ["1.1.1.3", "1.0.0.3"]
+        case .custom(let servers): servers
         }
+    }
+
+    public var presetTitle: String {
+        switch self {
+        case .automatic: "默认（自动）"
+        case .loopback: "本机回环"
+        case .dns114: "114 DNS"
+        case .ali: "阿里 DNS"
+        case .dnsPod: "腾讯 DNSPod"
+        case .cloudflare: "Cloudflare"
+        case .google: "Google DNS"
+        case .quad9: "Quad9"
+        case .cloudflareFamily: "Cloudflare 家庭版"
+        case .custom: "自定义"
+        }
+    }
+
+    public var presetDescription: String {
+        switch self {
+        case .automatic: "使用当前网络提供的 DNS"
+        case .loopback: "使用本机的 DNS 服务，例如 Clash"
+        case .dns114, .ali, .dnsPod: "国内公共 DNS"
+        case .cloudflare, .google: "通用公共 DNS"
+        case .quad9: "拦截已知恶意域名"
+        case .cloudflareFamily: "过滤恶意域名和成人内容"
+        case .custom: "手动填写 IPv4 或 IPv6 地址"
+        }
+    }
+
+    public func validatedManualServers() throws -> [String] {
+        guard case .custom(let servers) = self else { return manualServers }
+        guard !servers.isEmpty else { throw DNSConfigurationError.failure("请输入至少一个 DNS 地址。") }
+        var seen = Set<String>()
+        var validated: [String] = []
+        for value in servers {
+            let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.contains("%"), !value.utf8.contains(0), let address = IPAddress(value) else {
+                throw DNSConfigurationError.failure("请输入有效的 IPv4 或 IPv6 地址。")
+            }
+            if seen.insert(address.value).inserted { validated.append(address.value) }
+        }
+        return validated
     }
 }
 
@@ -179,12 +242,22 @@ public protocol DNSConfigurationProviding: Sendable {
     func read() async throws -> DNSConfigurationSnapshot
     func write(serviceID: String, action: DNSWriteAction) async -> DNSWriteResult
     func writePrimary(serviceID: String, action: DNSWriteAction) async -> DNSWriteResult
+    func writeCurrentAdapter(serviceID: String, action: DNSWriteAction) async -> DNSWriteResult
+    func writeSystem(serviceIDs: [String], action: DNSWriteAction) async -> DNSWriteResult
 }
 
 public extension DNSConfigurationProviding {
     /// Providers that only support explicit service writes cannot safely promise a guarded primary write.
     func writePrimary(serviceID: String, action: DNSWriteAction) async -> DNSWriteResult {
         DNSWriteResult(status: .failed, message: "当前配置服务无法验证主网络，无法执行快捷切换。")
+    }
+
+    func writeCurrentAdapter(serviceID: String, action: DNSWriteAction) async -> DNSWriteResult {
+        DNSWriteResult(status: .failed, message: "当前配置服务无法验证网卡，无法写入 DNS。")
+    }
+
+    func writeSystem(serviceIDs: [String], action: DNSWriteAction) async -> DNSWriteResult {
+        DNSWriteResult(status: .failed, message: "当前配置服务不支持批量写入 DNS。")
     }
 }
 
@@ -202,11 +275,15 @@ public protocol DNSPreferencesSession: AnyObject {
 public enum DNSConfigurationError: Error, LocalizedError, Sendable {
     case cancelled
     case primaryChanged
+    case adapterChanged
+    case systemServicesChanged
     case failure(String)
     public var errorDescription: String? {
         switch self {
         case .cancelled: "已取消授权，未修改 DNS。"
         case .primaryChanged: "主网络服务已变化，请重新打开 DNS 菜单。"
+        case .adapterChanged: "当前网卡已变化，请重新选择 DNS。"
+        case .systemServicesChanged: "当前网络位置的可配置服务已变化，请刷新后重试。"
         case .failure(let message): message
         }
     }
@@ -217,12 +294,38 @@ public final class DNSConfigurationController: DNSConfigurationProviding, Sendab
     private let makeSession: @Sendable () -> any DNSPreferencesSession
     private let readSnapshot: @Sendable () throws -> DNSConfigurationSnapshot
     private let readPrimaryServiceID: @Sendable () throws -> String?
+    private let readCurrentAdapterServiceID: @Sendable () throws -> String?
+    private let readSystemServiceIDs: @Sendable () throws -> Set<String>
+
+    private enum Target: Sendable {
+        case service(String), primary(String), adapter(String), system([String])
+
+        var serviceIDs: [String] {
+            switch self {
+            case .service(let id), .primary(let id), .adapter(let id): [id]
+            case .system(let ids): ids
+            }
+        }
+
+        func changedAfterWrite(in snapshot: DNSConfigurationSnapshot) -> DNSConfigurationError? {
+            switch self {
+            case .primary(let id) where snapshot.primaryService?.id != id: .primaryChanged
+            case .adapter(let id) where snapshot.currentAdapterService?.id != id: .adapterChanged
+            case .system(let ids) where Set(snapshot.systemServices.map(\.id)) != Set(ids): .systemServicesChanged
+            default: nil
+            }
+        }
+    }
 
     public init(makeSession: @escaping @Sendable () -> any DNSPreferencesSession = { SystemDNSPreferencesSession() },
                 readSnapshot: @escaping @Sendable () throws -> DNSConfigurationSnapshot = { try SystemDNSReader.read() },
-                readPrimaryServiceID: @escaping @Sendable () throws -> String? = SystemDNSReader.currentPrimaryServiceID) {
+                readPrimaryServiceID: @escaping @Sendable () throws -> String? = SystemDNSReader.currentPrimaryServiceID,
+                readCurrentAdapterServiceID: @escaping @Sendable () throws -> String? = SystemDNSReader.currentAdapterServiceID,
+                readSystemServiceIDs: @escaping @Sendable () throws -> Set<String> = SystemDNSReader.currentSystemServiceIDs) {
         self.makeSession = makeSession; self.readSnapshot = readSnapshot
         self.readPrimaryServiceID = readPrimaryServiceID
+        self.readCurrentAdapterServiceID = readCurrentAdapterServiceID
+        self.readSystemServiceIDs = readSystemServiceIDs
     }
 
     public func read() async throws -> DNSConfigurationSnapshot {
@@ -230,17 +333,40 @@ public final class DNSConfigurationController: DNSConfigurationProviding, Sendab
     }
 
     public func write(serviceID: String, action: DNSWriteAction) async -> DNSWriteResult {
-        await write(serviceID: serviceID, action: action, requirePrimary: false)
+        await write(target: .service(serviceID), action: action)
     }
 
     public func writePrimary(serviceID: String, action: DNSWriteAction) async -> DNSWriteResult {
-        await write(serviceID: serviceID, action: action, requirePrimary: true)
+        await write(target: .primary(serviceID), action: action)
     }
 
-    private func write(serviceID: String, action: DNSWriteAction, requirePrimary: Bool) async -> DNSWriteResult {
-        await Task.detached(priority: .userInitiated) { [makeSession, readSnapshot, readPrimaryServiceID] in
-            let transaction = DNSWriteTransaction.perform(session: makeSession(), serviceID: serviceID, action: action) {
-                if requirePrimary, try readPrimaryServiceID() != serviceID { throw DNSConfigurationError.primaryChanged }
+    public func writeCurrentAdapter(serviceID: String, action: DNSWriteAction) async -> DNSWriteResult {
+        await write(target: .adapter(serviceID), action: action)
+    }
+
+    public func writeSystem(serviceIDs: [String], action: DNSWriteAction) async -> DNSWriteResult {
+        await write(target: .system(serviceIDs), action: action)
+    }
+
+    private func write(target: Target, action: DNSWriteAction) async -> DNSWriteResult {
+        await Task.detached(priority: .userInitiated) {
+            [makeSession, readSnapshot, readPrimaryServiceID, readCurrentAdapterServiceID, readSystemServiceIDs] in
+            let expected: [String]
+            do { expected = try action.validatedManualServers() }
+            catch { return DNSWriteResult(status: .failed, message: error.localizedDescription) }
+
+            let serviceIDs = target.serviceIDs
+            let transaction = DNSWriteTransaction.perform(session: makeSession(), serviceIDs: serviceIDs, servers: expected) {
+                switch target {
+                case .primary(let id):
+                    if try readPrimaryServiceID() != id { throw DNSConfigurationError.primaryChanged }
+                case .adapter(let id):
+                    if try readCurrentAdapterServiceID() != id { throw DNSConfigurationError.adapterChanged }
+                case .system(let ids):
+                    if try readSystemServiceIDs() != Set(ids) { throw DNSConfigurationError.systemServicesChanged }
+                case .service:
+                    break
+                }
             }
             do {
                 // Applying preferences notifies configd asynchronously. Allow a short propagation
@@ -250,18 +376,22 @@ public final class DNSConfigurationController: DNSConfigurationProviding, Sendab
                 guard transaction.status == .applied else {
                     return DNSWriteResult(status: transaction.status, message: transaction.message, snapshot: snapshot)
                 }
-                let expected = action.manualServers
-                guard let service = snapshot.services.first(where: { $0.id == serviceID }), service.manualServers == expected else {
+                let verified = snapshot.services.filter { serviceIDs.contains($0.id) && $0.manualServers == expected }
+                guard verified.count == serviceIDs.count else {
                     return DNSWriteResult(status: .verificationFailed, message: "系统已接受保存和应用请求，但回读的手动 DNS 与目标不一致。请检查当前配置。", snapshot: snapshot)
                 }
-                if requirePrimary, snapshot.primaryService?.id != serviceID {
-                    return DNSWriteResult(status: .applied,
-                        message: "DNS 已保存至「\(service.name)」。当前主网络服务已变化，请重新打开 DNS 菜单。", snapshot: snapshot)
+                let destination = if case .system = target {
+                    "\(verified.count) 个网络服务"
+                } else {
+                    "「\(verified[0].name)」"
+                }
+                if let changed = target.changedAfterWrite(in: snapshot) {
+                    return DNSWriteResult(status: .applied, message: "已更新\(destination)的 DNS。\(changed.localizedDescription)", snapshot: snapshot)
                 }
                 let current = snapshot.defaultDNSServers.joined(separator: "、")
                 let message = expected.isEmpty ? "手动 DNS 地址已清空。" : "手动 DNS 已设为 \(expected.joined(separator: "、"))。"
                 return DNSWriteResult(status: .applied,
-                    message: message + "系统已接受应用请求。" + (current.isEmpty ? "未读取到系统默认 DNS 地址。" : "系统默认 DNS：\(current)。"), snapshot: snapshot)
+                    message: message + "已核对\(destination)。" + (current.isEmpty ? "未读取到系统默认 DNS 地址。" : "系统默认 DNS：\(current)。"), snapshot: snapshot)
             } catch {
                 let status: DNSWriteStatus = transaction.status == .applied ? .verificationFailed : transaction.status
                 return DNSWriteResult(status: status, message: transaction.message + " 回读失败：\(error.localizedDescription)")
@@ -273,6 +403,19 @@ public final class DNSConfigurationController: DNSConfigurationProviding, Sendab
 enum DNSWriteTransaction {
     static func perform(session: any DNSPreferencesSession, serviceID: String, action: DNSWriteAction,
                         validateTarget: () throws -> Void = {}) -> DNSWriteResult {
+        do {
+            return try perform(session: session, serviceIDs: [serviceID], servers: action.validatedManualServers(),
+                               validateTarget: validateTarget)
+        } catch {
+            return DNSWriteResult(status: .failed, message: error.localizedDescription)
+        }
+    }
+
+    static func perform(session: any DNSPreferencesSession, serviceIDs: [String], servers: [String],
+                        validateTarget: () throws -> Void) -> DNSWriteResult {
+        guard !serviceIDs.isEmpty, serviceIDs.allSatisfy({ !$0.isEmpty }), Set(serviceIDs).count == serviceIDs.count else {
+            return DNSWriteResult(status: .failed, message: "没有可配置的网络服务，请刷新后重试。")
+        }
         var committed = false
         var locked = false
         defer { if locked { session.unlock() } }
@@ -281,20 +424,25 @@ enum DNSWriteTransaction {
             try session.authorize()
             try session.lock(); locked = true
             try validateTarget()
-            var configuration = try session.configuration(serviceID: serviceID)
-            let servers = action.manualServers
-            if servers.isEmpty {
-                configuration.removeValue(forKey: kSCPropNetDNSServerAddresses as String)
-            } else {
-                configuration[kSCPropNetDNSServerAddresses as String] = servers
+            for serviceID in serviceIDs {
+                var configuration = try session.configuration(serviceID: serviceID)
+                if servers.isEmpty {
+                    configuration.removeValue(forKey: kSCPropNetDNSServerAddresses as String)
+                } else {
+                    configuration[kSCPropNetDNSServerAddresses as String] = servers
+                }
+                try session.setConfiguration(configuration, serviceID: serviceID)
             }
-            try session.setConfiguration(configuration, serviceID: serviceID)
             try validateTarget()
             try session.commit(); committed = true
             try session.apply()
             return DNSWriteResult(status: .applied, message: "手动 DNS 已保存，系统已接受应用请求。")
         } catch DNSConfigurationError.primaryChanged {
             return DNSWriteResult(status: .failed, message: DNSConfigurationError.primaryChanged.localizedDescription)
+        } catch DNSConfigurationError.adapterChanged {
+            return DNSWriteResult(status: .failed, message: DNSConfigurationError.adapterChanged.localizedDescription)
+        } catch DNSConfigurationError.systemServicesChanged {
+            return DNSWriteResult(status: .failed, message: DNSConfigurationError.systemServicesChanged.localizedDescription)
         } catch DNSConfigurationError.cancelled {
             return DNSWriteResult(status: committed ? .savedButNotApplied : .cancelled,
                 message: committed ? "手动 DNS 已保存，但应用时取消了授权。持久配置可能已改变。" : "已取消授权，未修改 DNS。")
@@ -308,15 +456,13 @@ enum DNSWriteTransaction {
 public enum SystemDNSReader {
     public static func read() throws -> DNSConfigurationSnapshot {
         guard let preferences = SCPreferencesCreate(nil, "NetWhisker" as CFString, nil) else { throw systemError("无法读取网络服务") }
-        let services: [SCNetworkService]
-        if let set = SCNetworkSetCopyCurrent(preferences) {
-            services = (SCNetworkSetCopyServices(set) as? [SCNetworkService]) ?? []
-        } else {
-            services = (SCNetworkServiceCopyAll(preferences) as? [SCNetworkService]) ?? []
-        }
-        let state = try readNetworkState(includeInterfaces: true)
+        let currentServices = currentNetworkServices(in: preferences)
+        let services = currentServices ?? (SCNetworkServiceCopyAll(preferences) as? [SCNetworkService]) ?? []
+        let systemIDs = self.systemServiceIDs(in: currentServices ?? [])
+        let state = try readNetworkState(includeInterfaces: true, includeServices: !systemIDs.isEmpty)
         let route = primaryRoute(in: state)
-        let networkSignature = try JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]).base64EncodedString()
+        let mainState = state.filter { !$0.key.hasPrefix("State:/Network/Service/") }
+        let networkSignature = try JSONSerialization.data(withJSONObject: mainState, options: [.sortedKeys]).base64EncodedString()
         let infos = services.compactMap { service -> NetworkServiceInfo? in
             guard let id = SCNetworkServiceGetServiceID(service) as String? else { return nil }
             let networkInterface = SCNetworkServiceGetInterface(service)
@@ -334,11 +480,90 @@ public enum SystemDNSReader {
             return $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
         return try DNSConfigurationSnapshot(services: infos, resolvers: readResolvers(),
-            networkSignature: networkSignature, primaryInterface: route.interface, primaryServiceID: route.serviceID)
+            networkSignature: networkSignature, primaryInterface: route.interface, primaryServiceID: route.serviceID,
+            systemServiceIDs: systemIDs, currentAdapterServiceID: adapterServiceID(in: state, services: infos.filter { systemIDs.contains($0.id) }))
     }
 
     public static func currentPrimaryServiceID() throws -> String? {
         try primaryRoute(in: readNetworkState(includeInterfaces: false)).serviceID
+    }
+
+    public static func currentSystemServiceIDs() throws -> Set<String> {
+        try systemServiceIDs(in: readCurrentServices())
+    }
+
+    public static func currentAdapterServiceID() throws -> String? {
+        let services = try readCurrentServices()
+        let eligible = systemServiceIDs(in: services)
+        let infos = services.compactMap { service -> NetworkServiceInfo? in
+            guard let id = SCNetworkServiceGetServiceID(service) as String?, eligible.contains(id),
+                  let interface = SCNetworkServiceGetInterface(service),
+                  let name = SCNetworkInterfaceGetBSDName(interface) as String? else { return nil }
+            return NetworkServiceInfo(id: id, name: name, interfaceName: name)
+        }
+        return try adapterServiceID(in: readNetworkState(includeInterfaces: false, includeServices: true), services: infos)
+    }
+
+    private static func readCurrentServices() throws -> [SCNetworkService] {
+        guard let preferences = SCPreferencesCreate(nil, "NetWhisker" as CFString, nil),
+              let services = currentNetworkServices(in: preferences) else {
+            throw systemError("无法读取当前网络位置")
+        }
+        return services
+    }
+
+    private static func currentNetworkServices(in preferences: SCPreferences) -> [SCNetworkService]? {
+        guard let set = SCNetworkSetCopyCurrent(preferences) else { return nil }
+        return SCNetworkSetCopyServices(set) as? [SCNetworkService]
+    }
+
+    private static func systemServiceIDs(in services: [SCNetworkService]) -> Set<String> {
+        let adapterTypes = Set([kSCNetworkInterfaceTypeEthernet, kSCNetworkInterfaceTypeIEEE80211,
+                                kSCNetworkInterfaceTypeBluetooth, kSCNetworkInterfaceTypeWWAN].map { $0 as String })
+        return Set(services.compactMap { service in
+            guard SCNetworkServiceGetEnabled(service),
+                  let interface = SCNetworkServiceGetInterface(service),
+                  let type = SCNetworkInterfaceGetInterfaceType(interface) as String?, adapterTypes.contains(type),
+                  let name = SCNetworkInterfaceGetBSDName(interface) as String?, !name.isEmpty, !isTunnel(name),
+                  let dns = SCNetworkServiceCopyProtocol(service, kSCNetworkProtocolTypeDNS),
+                  SCNetworkProtocolGetEnabled(dns) else { return nil }
+            return SCNetworkServiceGetServiceID(service) as String?
+        })
+    }
+
+    static func adapterServiceID(in state: [String: Any], services: [NetworkServiceInfo]) -> String? {
+        let families = ["IPv4", "IPv6"]
+        let routes = families.compactMap { state["State:/Network/Global/" + $0] as? [String: Any] }.filter {
+            $0["PrimaryInterface"] != nil || $0["PrimaryService"] != nil
+        }
+        guard !routes.isEmpty else { return nil }
+        var direct = Set<String>()
+        for route in routes {
+            let interface = route["PrimaryInterface"] as? String
+            if let id = route["PrimaryService"] as? String,
+               services.contains(where: { $0.id == id && (interface == nil || $0.interfaceName == interface) }) {
+                direct.insert(id)
+            } else if interface.map(isTunnel) != true {
+                // A distinct physical route without a known writable service is ambiguous.
+                return nil
+            }
+        }
+        if !direct.isEmpty { return direct.count == 1 ? direct.first : nil }
+
+        // A VPN can mask the ordinary route. Use an active underlying adapter only
+        // when the dynamic store reports a single eligible service for that link.
+        let active = services.filter { service in
+            families.contains { family in
+                guard let properties = state["State:/Network/Service/\(service.id)/" + family] as? [String: Any] else { return false }
+                return properties["InterfaceName"] as? String == service.interfaceName
+                    && (properties["Addresses"] as? [String])?.isEmpty == false
+            }
+        }
+        return active.count == 1 ? active.first?.id : nil
+    }
+
+    private static func isTunnel(_ interface: String) -> Bool {
+        ["utun", "tun", "ipsec", "ppp", "gif", "stf"].contains(where: { interface.hasPrefix($0) })
     }
 
     static func primaryRoute(in values: [String: Any]) -> (interface: String?, serviceID: String?) {
@@ -354,9 +579,10 @@ public enum SystemDNSReader {
         return (sharedValue("PrimaryInterface"), sharedValue("PrimaryService"))
     }
 
-    private static func readNetworkState(includeInterfaces: Bool) throws -> [String: Any] {
+    private static func readNetworkState(includeInterfaces: Bool, includeServices: Bool = false) throws -> [String: Any] {
         let keys = ["State:/Network/Global/IPv4", "State:/Network/Global/IPv6"]
-        let patterns = includeInterfaces ? ["State:/Network/Interface/[^/]+/(IPv4|IPv6)"] : []
+        var patterns = includeInterfaces ? ["State:/Network/Interface/[^/]+/(IPv4|IPv6)"] : []
+        if includeServices { patterns.append("State:/Network/Service/[^/]+/(IPv4|IPv6)") }
         guard let store = SCDynamicStoreCreate(nil, "NetWhisker snapshot" as CFString, nil, nil),
               let values = SCDynamicStoreCopyMultiple(store, keys as CFArray, patterns as CFArray) as? [String: Any] else {
             throw systemError("无法读取当前网络状态")
